@@ -37,7 +37,7 @@ function fixedCalendarDueDate(
 }
 
 const BUILT_IN_REQUIREMENT_IDS: RequirementId[] = [
-  "mcs150", "tax2290", "fmcsa-portal", "ucr", "ifta",
+  "mcs150", "fmcsa-portal", "ucr", "ifta",
   "ifta-quarterly", "irp", "insurance", "drug", "boc3",
 ];
 
@@ -196,6 +196,7 @@ export const useComplianceStore = create<StoreState>((set, get) => ({
   // enteredDate = what the user typed (e.g. date of last completion)
   // dueDate     = calculated next due date (computed in the UI layer)
   async saveDate(reqId, enteredDate, dueDate) {
+    if (reqId === "tax2290") throw new Error("Review Form 2290 under each truck in Company or Fleet.");
     const { carrierId } = get();
     if (!carrierId) return;
     const ref = doc(db, "carriers", carrierId, "compliance", reqId);
@@ -218,6 +219,7 @@ async setApplicable(
   reqId,
   applicable
 ) {
+  if (reqId === "tax2290") throw new Error("Review Form 2290 under each truck in Company or Fleet.");
   const { carrierId } = get();
 
   if (!carrierId) {
@@ -250,6 +252,7 @@ async setApplicable(
   // ── markComplete ───────────────────────────────────────────────────────────
  // ── markComplete ───────────────────────────────────────────────────────────
 async markComplete(reqId, completionDate = null) {
+  if (reqId === "tax2290") throw new Error("Review Form 2290 under each truck in Company or Fleet.");
   const { carrierId, compliance, usdotNumber } = get();
 
   if (!carrierId) {
@@ -401,7 +404,6 @@ async markComplete(reqId, completionDate = null) {
     };
   } else {
     const fixedCalendarIds: RequirementId[] = [
-      "tax2290",
       "ucr",
       "ifta",
     ];

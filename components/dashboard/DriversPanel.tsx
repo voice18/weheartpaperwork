@@ -57,6 +57,37 @@ type Driver = {
   rehiredAt?: unknown;
 };
 
+type DqStatus = "missing" | "on_file" | "not_applicable";
+const DQ_STATUS_CHOICES: { value: DqStatus; label: string }[] = [
+  { value: "missing", label: "Missing" },
+  { value: "on_file", label: "On file" },
+  { value: "not_applicable", label: "Not applicable" },
+];
+
+function DqStatusField({ label, value, onChange }: {
+  label: string; value: DqStatus; onChange: (value: DqStatus) => void;
+}) {
+  return <View style={{ marginTop: 10, marginBottom: 8 }}>
+    <Text style={{ fontSize: 12, color: "#45433F", marginBottom: 6 }}>{label}</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+      {DQ_STATUS_CHOICES.map(choice => {
+        const selected = value === choice.value;
+        return <TouchableOpacity key={choice.value} accessibilityRole="button"
+          accessibilityLabel={`${label}: ${choice.label}`}
+          accessibilityState={{ selected, disabled: selected }}
+          disabled={selected} onPress={() => onChange(choice.value)}
+          style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 7,
+            borderWidth: 1, borderColor: selected ? "#27500A" : "#C0DD97",
+            backgroundColor: selected ? "#27500A" : "#F2F7EB",
+            marginRight: 6, marginBottom: 6 }}>
+          <Text style={{ color: selected ? "#FFFFFF" : "#27500A", fontSize: 11,
+            fontWeight: selected ? "700" : "500" }}>{choice.label}</Text>
+        </TouchableOpacity>;
+      })}
+    </View>
+  </View>;
+}
+
 function normalizeCdlNumber(value: string) {
   return value.trim().toUpperCase().replace(/[\s-]/g, "");
 }
@@ -918,123 +949,12 @@ export default function DriversPanel({ managedUnitIds = [] }: { managedUnitIds?:
                         Only when applicable
                       </Text>
 
-                      <TouchableOpacity
-                        onPress={() => {
-                          const current =
-                            driver.speStatus ?? "missing";
-
-                          const next =
-                            current === "missing"
-                              ? "on_file"
-                              : current === "on_file"
-                                ? "not_applicable"
-                                : "missing";
-
-                          void updateDriver(driver.id, {
-                            speStatus: next,
-                          });
-                        }}
-                        activeOpacity={0.8}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          paddingVertical: 9,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            flex: 1,
-                            paddingRight: 10,
-                            fontSize: 12,
-                            color: "#45433F",
-                          }}
-                        >
-                          SPE / medical variance
-                        </Text>
-
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: "600",
-                            color:
-                              driver.speStatus === "on_file"
-                                ? "#3B6D11"
-                                : driver.speStatus ===
-                                    "not_applicable"
-                                  ? "#706E68"
-                                  : "#A32D2D",
-                          }}
-                        >
-                          {driver.speStatus === "on_file"
-                            ? "On file"
-                            : driver.speStatus ===
-                                "not_applicable"
-                              ? "Not applicable"
-                              : "Missing"}
-                        </Text>
-                      </TouchableOpacity>
-
-                        <TouchableOpacity
-                          onPress={() => {
-                            const current =
-                              driver.lcvStatus ?? "missing";
-
-                            const next =
-                              current === "missing"
-                                ? "on_file"
-                                : current === "on_file"
-                                  ? "not_applicable"
-                                  : "missing";
-
-                            void updateDriver(driver.id, {
-                              lcvStatus: next,
-                            });
-                          }}
-                          activeOpacity={0.8}
-                          style={{
-                            width: "100%",
-                            minHeight: 44,
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            paddingVertical: 8,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              flex: 1,
-                              paddingRight: 12,
-                              fontSize: 12,
-                              color: "#45433F",
-                            }}
-                          >
-                            LCV training certificate
-                          </Text>
-
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              flexShrink: 0,
-                              fontSize: 11,
-                              fontWeight: "600",
-                              color:
-                                driver.lcvStatus === "on_file"
-                                  ? "#3B6D11"
-                                  : driver.lcvStatus ===
-                                      "not_applicable"
-                                    ? "#706E68"
-                                    : "#A32D2D",
-                            }}
-                          >
-                            {driver.lcvStatus === "on_file"
-                              ? "On file"
-                              : driver.lcvStatus ===
-                                  "not_applicable"
-                                ? "Not applicable"
-                                : "Missing"}
-                          </Text>
-                        </TouchableOpacity>
+                      <DqStatusField label="SPE / medical variance"
+                        value={driver.speStatus ?? "missing"}
+                        onChange={speStatus => void updateDriver(driver.id, { speStatus })} />
+                      <DqStatusField label="LCV training certificate"
+                        value={driver.lcvStatus ?? "missing"}
+                        onChange={lcvStatus => void updateDriver(driver.id, { lcvStatus })} />
 
                       <View
                         style={{

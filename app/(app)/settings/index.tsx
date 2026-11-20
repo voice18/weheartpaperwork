@@ -34,7 +34,7 @@ import {
   collection,
   onSnapshot,
 } from "firebase/firestore";
-import { auth, db, functions, isStaging } from "../../../lib/firebase";
+import { auth, db, functions, isStaging, servicePlansV2Enabled } from "../../../lib/firebase";
 import { registerForPushNotifications } from "../../../lib/registerPushNotifications";
 import SettingsRow from "../../../components/settings/SettingsRow";
 import { useComplianceStore } from "../../../store/useComplianceStore";
@@ -60,6 +60,7 @@ export default function SettingsScreen() {
   useState(false);
   const [managedBilling, setManagedBilling] = useState<{
     status?: string; stripeSubscriptionId?: string; monthlyAmountCents?: number; cancelAtPeriodEnd?: boolean; cancelAt?: { toDate?: () => Date };
+    servicePlanVersion?: number; plan?: "assisted" | "managed"; setupStatus?: string;
   } | null>(null);
   const [managedQuotedMonthly, setManagedQuotedMonthly] = useState<number | null>(null);
   const [managedRequestStatus, setManagedRequestStatus] = useState<string | null>(null);
@@ -816,6 +817,26 @@ const handleChangePassword = () => {
   }
 }
 
+  async function handlePaidHelpBilling() {
+    if (openingBillingPortal) return;
+    setOpeningBillingPortal(true);
+    try {
+      const result = await httpsCallable<{ returnOrigin?: string }, { url: string }>(
+        functions, "createServicePlanPortalV2")({
+          ...(Platform.OS === "web" ? { returnOrigin: window.location.origin } : {}),
+        });
+      const url = new URL(result.data.url);
+      if (url.protocol !== "https:" ||
+          !(url.hostname === "billing.stripe.com" || url.hostname.endsWith(".billing.stripe.com")))
+        throw new Error("Stripe did not return a secure billing page.");
+      await Linking.openURL(url.toString());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Please try again.";
+      if (Platform.OS === "web") window.alert(`Could not open billing: ${message}`);
+      else Alert.alert("Could not open billing", message);
+    } finally { setOpeningBillingPortal(false); }
+  }
+
   async function endManagedSupport() {
     if (endingManaged || managedBilling?.cancelAtPeriodEnd) return;
     const title = "End managed support?";
@@ -839,6 +860,29 @@ const handleChangePassword = () => {
       const detail = error instanceof Error ? error.message : "Please try again.";
       if (Platform.OS === "web") window.alert(`Could not end managed support: ${detail}`);
       else Alert.alert("Could not end managed support", detail);
+    } finally { setEndingManaged(false); }
+  }
+
+  async function endPaidHelpV2() {
+    if (endingManaged || managedBilling?.cancelAtPeriodEnd) return;
+    const detail = "Assisted Tracking or Managed Support and its monthly charge will end at the close of your current paid period. Your free dashboard, records, and reminders will continue.";
+    const confirmed = Platform.OS === "web"
+      ? window.confirm(`End paid help?\n\n${detail}`)
+      : await new Promise<boolean>(resolve => Alert.alert("End paid help?", detail, [
+          { text: "Keep paid help", style: "cancel", onPress: () => resolve(false) },
+          { text: "End paid help", style: "destructive", onPress: () => resolve(true) },
+        ], { cancelable: true, onDismiss: () => resolve(false) }));
+    if (!confirmed) return;
+    setEndingManaged(true);
+    try {
+      await httpsCallable(functions, "endServicePlanV2")({});
+      const message = "Paid help is scheduled to end at the close of your current paid period. Your free app and records continue.";
+      if (Platform.OS === "web") window.alert(message);
+      else Alert.alert("Paid help ending", message);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Please try again.";
+      if (Platform.OS === "web") window.alert(`Could not end paid help: ${message}`);
+      else Alert.alert("Could not end paid help", message);
     } finally { setEndingManaged(false); }
   }
 
@@ -976,7 +1020,7 @@ const loadReferralCode =
   }
 };
 const estimatedMonthlyAmountCents =
-  200 + activeDriverCount * 100;
+  billing?.status === "free" ? 0 : 200 + activeDriverCount * 100;
 
 const estimatedMonthlyAmount =
   `$${(
@@ -991,6 +1035,8 @@ const billingStatusLabel = (() => {
   if (appEndScheduled && ["active", "trialing", "past_due"].includes(billingStatus || ""))
     return "Ending at period end";
   switch (billingStatus) {
+    case "free":
+      return "Free · active";
     case "trialing":
       return "Free trial";
     case "active":
@@ -1011,6 +1057,7 @@ const billingStatusLabel = (() => {
 const billingStatusColor = (() => {
   if (appEndScheduled) return "#854F0B";
   switch (billingStatus) {
+    case "free":
     case "trialing":
     case "active":
       return "#587A3B";
@@ -1023,6 +1070,9 @@ const billingStatusColor = (() => {
       return "#68707C";
   }
 })();
+
+const v2PaidHelp = billingStatus === "free" && managedBilling?.servicePlanVersion === 2 &&
+  ["active", "trialing", "past_due"].includes(managedBilling.status || "");
 
 const performDeleteAccount = async () => {
   if (deletingAccount) {
@@ -1223,8 +1273,11 @@ const trialEndLabel = (() => {
         {isOwnerAdmin && <>
           <Text style={styles.sectionLabel}>Owner tools</Text>
           <View style={styles.card}>
-            <SettingsRow label="Managed tracking workspace"
-              value="Customer requests, quotes, and managed work"
+            {servicePlansV2Enabled && <SettingsRow label="Assisted and Managed requests"
+              value="New quotes, payment, and setup"
+              onPress={() => router.push("/(app)/owner-service-plans" as any)} />}
+            <SettingsRow label={servicePlansV2Enabled ? "Service work queue" : "Managed tracking workspace"}
+              value={servicePlansV2Enabled ? "Assisted and Managed deadline work" : "Customer requests, quotes, and managed work"}
               onPress={() => router.push("/(app)/owner-managed" as any)} />
             <SettingsRow label="Review inbox"
               onPress={() => router.push("/(app)/owner-reviews" as any)} />
@@ -1339,13 +1392,15 @@ const trialEndLabel = (() => {
 
 
         <Text style={styles.sectionLabel}>
-        App subscription
+        {billingStatus === "free" ? "Tracking app" : "App subscription"}
       </Text>
 
       <View style={styles.card}>
         <SettingsRow
           label="Current plan"
-          value={managedBilling && ["active", "trialing", "past_due"].includes(managedBilling.status || "")
+          value={billingStatus === "free" ? managedBilling?.servicePlanVersion === 2 && ["active", "trialing", "past_due"].includes(managedBilling.status || "")
+            ? `Free app + ${managedBilling.plan === "assisted" ? "Assisted Tracking" : "Managed Support"}` : "Free self-managed tracking"
+            : managedBilling && ["active", "trialing", "past_due"].includes(managedBilling.status || "")
             ? appEndScheduled ? "App access and managed support ending"
               : managedBilling.cancelAtPeriodEnd ? "App access · managed support ending"
               : managedRequestStatus === "paid_awaiting_start" ? "App access + managed setup in progress"
@@ -1353,8 +1408,8 @@ const trialEndLabel = (() => {
         />
 
         <SettingsRow
-          label="Subscription status"
-          value={billingStatusLabel}
+          label={billingStatus === "free" ? "App access" : "Subscription status"}
+          value={v2PaidHelp ? "Included · active" : billingStatusLabel}
           valueColor={billingStatusColor}
         />
         {cancellationDateLabel && (
@@ -1376,10 +1431,11 @@ const trialEndLabel = (() => {
 
       {billingStatus === "trialing" && !appEndScheduled &&
         <SettingsRow label="App charge during trial" value="$0.00" />}
-      <SettingsRow
-        label={billingStatus === "trialing" ? "Estimated app price after trial" : "Estimated app monthly price"}
+      {!v2PaidHelp && <SettingsRow
+        label={billingStatus === "free" ? "App monthly price"
+          : billingStatus === "trialing" ? "Estimated app price after trial" : "Estimated app monthly price"}
         value={estimatedMonthlyAmount}
-      />
+      />}
       {billingStatus === "trialing" && managedBilling && ["active", "trialing"].includes(managedBilling.status || "") &&
         <Text style={{ paddingHorizontal: 16, paddingBottom: 16, color: "#555", fontSize: 13, lineHeight: 19 }}>
           The free trial covers app access only. Managed support has a separate paid charge.
@@ -1392,18 +1448,19 @@ const trialEndLabel = (() => {
           value={String(activeDriverCount)}
         />
 
-        <SettingsRow
+        {!v2PaidHelp && <SettingsRow
           label="Pricing"
-          value={`$2 company + $1 x ${activeDriverCount}`}
-        />
+          value={billingStatus === "free" ? "Free tracking for your company, drivers, and equipment"
+            : `$2 company + $1 x ${activeDriverCount}`}
+        />}
 
-        <Text style={{ padding: 16, color: "#555", fontSize: 13, lineHeight: 19 }}>
+        {billingStatus !== "free" && <Text style={{ padding: 16, color: "#555", fontSize: 13, lineHeight: 19 }}>
           {managedBilling && ["active", "trialing", "past_due"].includes(managedBilling.status || "")
             ? appEndScheduled ? "App access and managed support are scheduled to end at the dates shown. Use this Stripe page for payment methods and invoices."
               : "Use this Stripe page for payment methods and invoices. To end managed support or both services, use the separate actions below."
             : "Manage your app subscription, payment method, and invoices in Stripe."}
-        </Text>
-        <SettingsRow
+        </Text>}
+        {billingStatus !== "free" && <SettingsRow
         label={managedBilling && ["active", "trialing", "past_due"].includes(managedBilling.status || "")
           ? "Payment methods and invoices" : "Manage app subscription"}
         value={
@@ -1417,12 +1474,45 @@ const trialEndLabel = (() => {
             ? undefined
             : handleManageBilling
         }
-      />
+      />}
         </>
       )}
       </View>
 
-      {(managedAvailable === true || !!managedBilling) && <>
+      {billingStatus === "free" && servicePlansV2Enabled && <>
+        <Text style={styles.sectionLabel}>{v2PaidHelp ? "Paid help" : "Optional help"}</Text>
+        <View style={styles.card}>
+          {managedBilling?.servicePlanVersion === 2 && ["active", "trialing", "past_due"].includes(managedBilling.status || "") && <>
+            <SettingsRow label={managedBilling.plan === "assisted" ? "Assisted Tracking" : "Managed Support"}
+              value={managedBilling.status === "past_due" ? "Payment needs attention"
+                : managedBilling.cancelAtPeriodEnd ? "Ending at paid period end"
+                : managedBilling.setupStatus === "complete" ? "Active" : "Paid · setup in progress"} />
+            <SettingsRow label="Paid help monthly charge"
+              value={`$${((managedBilling.monthlyAmountCents || 0) / 100).toFixed(2)}`} />
+            <SettingsRow label="Payment methods and invoices"
+              value={openingBillingPortal ? "Opening secure billing…" : "Open Stripe billing"}
+              onPress={openingBillingPortal ? undefined : () => { void handlePaidHelpBilling(); }} />
+            <Text style={{ padding: 16, color: "#555", fontSize: 13, lineHeight: 19 }}>
+              The app remains free. This is the only recurring charge for your paid help. Ending paid help keeps your free dashboard and records.
+            </Text>
+            {managedBilling.cancelAtPeriodEnd
+              ? <SettingsRow label="Paid help ends"
+                  value={managedBilling.cancelAt?.toDate?.()?.toLocaleDateString() || "At the end of your paid period"} />
+              : <SettingsRow label="End paid help only"
+                  value={endingManaged ? "Scheduling…" : "Keep free app, records, and reminders"}
+                  onPress={endingManaged ? undefined : () => { void endPaidHelpV2(); }} />}
+          </>}
+          {Platform.OS === "web" && <SettingsRow label="Assisted Tracking or Managed Support"
+            value="Review your plan, quote, and setup"
+            onPress={() => router.push("/(app)/service-plan" as any)} />}
+          {Platform.OS === "web" && managedBilling?.servicePlanVersion !== 2 && <SettingsRow label="Optional account setup"
+            value="A one-time $99 service · no monthly app charge"
+            showDivider={false}
+            onPress={() => router.push("/(app)/service-plan" as any)} />}
+        </View>
+      </>}
+
+      {billingStatus !== "free" && (managedAvailable === true || !!managedBilling) && <>
       <Text style={styles.sectionLabel}>Managed support · optional service</Text>
       <View style={styles.card}>
         <SettingsRow label="Managed support" value={managedBilling?.status === "active" || managedBilling?.status === "trialing"
@@ -1539,7 +1629,8 @@ const trialEndLabel = (() => {
             value="Send feedback directly to Aaron"
             onPress={() => router.push("/(app)/feedback" as any)}
           />
-          {Platform.OS === "web" && (managedAvailable === true || !!managedBilling) && <SettingsRow
+          {Platform.OS === "web" && billingStatus !== "free" &&
+            (managedAvailable === true || !!managedBilling) && <SettingsRow
             label="Managed support options"
             value="Choose areas or check your request"
             onPress={() => router.push("/(app)/managed-tracking" as any)}

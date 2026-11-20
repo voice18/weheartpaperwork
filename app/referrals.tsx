@@ -1,4 +1,5 @@
 import { Link } from "expo-router";
+import { servicePlansV2Enabled } from "../lib/firebase";
 import Head from "expo-router/head";
 import AppStoreLink from "../components/public/AppStoreLink";
 import { useState } from "react";
@@ -42,6 +43,20 @@ export default function ReferralRewardsPage() {
     companyCount * averageSubscriptionCents * REFERRAL_RATE
   );
   const annualRewardCents = monthlyRewardCents * 12;
+
+  if (servicePlansV2Enabled) return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Head><title>Referral Rewards | We Heart Paperwork</title>
+      <meta name="description" content="Information about We Heart Paperwork referral rewards for earlier app subscriptions." />
+      <link rel="canonical" href="https://weheartpaperwork.com/referrals" /></Head>
+    <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", padding: 24, gap: 16 }}>
+      <Link href="/" style={{ color: "#27500A", fontWeight: "700" }}>‹ We Heart Paperwork</Link>
+      <Text style={{ fontSize: 32, fontWeight: "800", color: "#1A1915" }}>Referral rewards</Text>
+      <Text style={{ fontSize: 17, lineHeight: 25, color: "#55554F" }}>
+        Existing referral agreements for earlier app subscriptions continue under their original terms. The Free app, Assisted Tracking, and Managed Support plans do not currently earn referral rewards. We will publish terms before offering rewards on these plans.
+      </Text>
+      <Link href="/pricing" style={{ color: "#27500A", fontWeight: "700" }}>See current plans ›</Link>
+    </View>
+  </ScrollView>;
 
   return (
     <ScrollView
@@ -274,7 +289,9 @@ export default function ReferralRewardsPage() {
                 Average subscription: {money(averageSubscriptionCents)}/month
               </Text>
               <Text style={styles.mathSmall}>
-                $2 company fee + $1 per active driver at current pricing.
+                {servicePlansV2Enabled
+                  ? "This estimate applies only to the earlier app subscription. The new Free, Assisted, and Managed plans use different prices; referral terms for those plans have not been set."
+                  : "$2 company fee + $1 per active driver at current pricing."}
               </Text>
             </View>
           </View>

@@ -20,11 +20,11 @@ import {
   useRouter,
 } from "expo-router";
 import * as Notifications from "expo-notifications";
-import { onAuthStateChanged } from "firebase/auth";
+import { getIdTokenResult, onAuthStateChanged } from "firebase/auth";
 
 import { auth, db } from "../lib/firebase";
 import { syncCurrentDevicePushToken } from "../lib/syncPushToken";
-import { clearOwnerReturn, hasOwnerReturn, rememberOwnerReturn } from "../lib/ownerReturn";
+import { clearOwnerReturn, hasOwnerReturn, ownerReturnPath, rememberOwnerReturn } from "../lib/ownerReturn";
 import {
   hasBillingAccess,
   type CarrierBilling,
@@ -137,7 +137,8 @@ const isAccountRoute =
   }, []);
 
   useEffect(() => {
-    if (Platform.OS === "web" && pathname === "/owner-managed") rememberOwnerReturn();
+    if (Platform.OS === "web" && pathname === "/owner-managed") rememberOwnerReturn("/owner-managed");
+    if (Platform.OS === "web" && pathname === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
   }, [pathname]);
 
   useEffect(() => {
@@ -169,14 +170,15 @@ if (isPublicRoute) {
       if (!user) {
         appReady.current = false;
 
-        if (currentPath === "/owner-managed") rememberOwnerReturn();
+        if (currentPath === "/owner-managed") rememberOwnerReturn("/owner-managed");
+        if (currentPath === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
 
         if (currentPath === "/login") {
           return;
         }
 
-        router.replace(currentPath === "/owner-managed"
-          ? { pathname: "/(auth)/login", params: { returnTo: "/owner-managed" } }
+        router.replace(["/owner-managed", "/owner-service-plans"].includes(currentPath)
+          ? { pathname: "/(auth)/login", params: { returnTo: currentPath } }
           : "/(auth)/login");
         return;
       }
@@ -187,10 +189,25 @@ if (isPublicRoute) {
 
       // The owner workspace checks the ownerAdmin claim itself. It must remain
       // reachable even when this account has no customer subscription.
-      if (Platform.OS === "web" && (currentPath === "/owner-managed" || hasOwnerReturn())) {
-        appReady.current = true;
-        clearOwnerReturn();
-        if (currentPath !== "/owner-managed") router.replace("/(app)/owner-managed");
+      if (Platform.OS === "web" && (["/owner-managed", "/owner-service-plans"].includes(currentPath) || hasOwnerReturn())) {
+        const destination = hasOwnerReturn() ? ownerReturnPath() : currentPath;
+        void getIdTokenResult(user, true).then(token => {
+          if (!effectActive || !componentMounted.current) return;
+          clearOwnerReturn();
+          appReady.current = true;
+          if (token.claims.ownerAdmin === true) {
+            if (!["/owner-managed", "/owner-service-plans"].includes(currentPath))
+              router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : "/(app)/owner-managed") as any);
+          } else if (["/owner-managed", "/owner-service-plans"].includes(currentPath)) {
+            router.replace("/(app)/dashboard");
+          }
+        }).catch(() => {
+          if (!effectActive || !componentMounted.current) return;
+          clearOwnerReturn();
+          appReady.current = true;
+          if (["/owner-managed", "/owner-service-plans"].includes(currentPath))
+            router.replace("/(app)/dashboard");
+        });
         return;
       }
 
@@ -214,6 +231,10 @@ const carrierRef = doc(
           ) {
             return;
           }
+
+          // A saved browser snapshot can contain an old canceled app plan.
+          // Wait for the server before choosing a billing route.
+          if (snapshot.metadata.fromCache) return;
 
           if (!snapshot.exists()) {
             if (snapshot.metadata.fromCache) {
@@ -279,7 +300,7 @@ const carrierRef = doc(
               const firstSignup = Platform.OS === "web" && !billing?.status &&
                 billing?.hasUsedTrial !== true && !billing?.trialEndsAt;
               const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-              if (firstSignup && ["/service-choice", "/managed-tracking", "/subscription-required"].includes(currentPath))
+              if (firstSignup && ["/service-choice", "/service-plan", "/managed-tracking", "/subscription-required"].includes(currentPath))
                 return;
               router.replace(firstSignup ? "/(app)/service-choice" : "/(app)/subscription-required");
 
@@ -289,14 +310,15 @@ const carrierRef = doc(
             appReady.current = true;
 
             if (Platform.OS === "web" && hasOwnerReturn()) {
+              const destination = ownerReturnPath();
               clearOwnerReturn();
-              if (window.location.pathname !== "/owner-managed")
-                router.replace("/(app)/owner-managed");
+              if (window.location.pathname !== destination)
+                router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : "/(app)/owner-managed") as any);
               return;
             }
 
             const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/managed-tracking") {
+            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/managed-tracking" || currentPath === "/service-plan") {
                return;
               }
 

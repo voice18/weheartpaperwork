@@ -196,6 +196,7 @@ export const listManagedServiceRequests = onCall({ region: "us-central1" }, asyn
       db.collection("managedServiceQuotes").doc(row.id).get(),
       db.collection("managedServiceBilling").doc(row.id).get(),
     ]);
+    if (!carrier.exists || carrier.data()?.deletingAccount === true) return null;
     const managedEndScheduled = Boolean(managedBilling.data()?.cancelAtPeriodEnd || managedBilling.data()?.cancelAt);
     const effectiveStatus = managedEndScheduled && ["paid_awaiting_start", "end_requested", "end_scheduled"].includes(String(value.status))
       ? "end_scheduled" : String(value.status || "requested");
@@ -220,8 +221,10 @@ export const listManagedServiceRequests = onCall({ region: "us-central1" }, asyn
       revision: Number(value.revision || 0), areas: areas(value.areas), status: effectiveStatus,
       updatedAtMillis: value.updatedAt?.toMillis?.() ?? null };
   }));
-  requests.sort((a, b) => (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0));
-  return { requests };
+  const activeRequests = requests.filter((row): row is NonNullable<typeof row> =>
+    row !== null && row.status !== "end_scheduled");
+  activeRequests.sort((a, b) => (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0));
+  return { requests: activeRequests };
 });
 export const enterManagedIntakeUnits = onCall({ region: "us-central1" }, async request => {
   owner(request);
@@ -304,13 +307,14 @@ export const updateManagedServiceRequestStatus = onCall({ region: "us-central1" 
   await db.runTransaction(async tx => {
     const [snapshot, coverage] = await Promise.all([tx.get(ref), tx.get(coverageRef)]);
     const priorStatus = String(snapshot.data()?.status);
-    const changingActiveCoverage = priorStatus === "change_requested" && coverage.data()?.status === "active";
-    if (!snapshot.exists || (!["requested", "contacted"].includes(priorStatus) && !changingActiveCoverage))
+    const changingCoverage = priorStatus === "change_requested";
+    if (!snapshot.exists || (!["requested", "contacted"].includes(priorStatus) && !changingCoverage))
       throw new HttpsError("failed-precondition", "This request is no longer waiting for review.");
     const now = admin.firestore.FieldValue.serverTimestamp();
-    if (changingActiveCoverage) {
+    if (changingCoverage) {
       if (status === "closed") {
-        tx.update(ref, { status: "active", areas: coverage.data()?.areas,
+        tx.update(ref, { status: coverage.data()?.status === "active" ? "active" : "closed",
+          areas: coverage.data()?.areas ?? snapshot.data()?.areas,
           intake: { drivers: [], vehicles: [] }, updatedAt: now });
       } else {
         tx.update(ref, { lastContactedAt: now, updatedAt: now });
@@ -319,7 +323,7 @@ export const updateManagedServiceRequestStatus = onCall({ region: "us-central1" 
       tx.update(ref, { status, updatedAt: now });
     }
     tx.create(ref.collection("events").doc(), {
-      type: changingActiveCoverage ? `change_${status}` : status,
+      type: changingCoverage ? `change_${status}` : status,
       note, actor: request.auth!.uid, createdAt: now,
     });
   });

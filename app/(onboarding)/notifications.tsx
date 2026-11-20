@@ -18,7 +18,7 @@ import * as Notifications from "expo-notifications";
 
 import Constants from "expo-constants";
 
-import { auth, db } from "../../lib/firebase";
+import { auth, db, servicePlansV2Enabled } from "../../lib/firebase";
 
 export default function NotificationsOnboarding() {
   const router = useRouter();
@@ -213,7 +213,7 @@ export default function NotificationsOnboarding() {
         }}
       >
         {isWeb
-          ? "Your company account is ready. Continue to secure checkout to start your trial."
+          ? servicePlansV2Enabled ? "Your company account is ready. Choose the Free app or a paid help plan next." : "Your company account is ready. Continue to secure checkout to start your trial."
           : "We’ll let you know before:"}
       </Text>
 
@@ -284,7 +284,7 @@ export default function NotificationsOnboarding() {
           {working
             ? "Finishing setup..."
             : isWeb
-              ? "Continue to secure checkout"
+              ? servicePlansV2Enabled ? "Choose your plan" : "Continue to secure checkout"
               : "Yes, watch my paperwork"}
         </Text>
       </TouchableOpacity>

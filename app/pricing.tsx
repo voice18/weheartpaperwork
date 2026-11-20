@@ -13,6 +13,7 @@ import {
 import { usePublicCompact } from "../hooks/usePublicCompact";
 import { MANAGED_COMPANY_SETUP_TOTAL, MANAGED_PRICING } from "../lib/managedPricing";
 import { useManagedSupportAvailability } from "../lib/useManagedSupportAvailability";
+import { servicePlansV2Enabled } from "../lib/firebase";
 
 export default function PricingPage() {
   const compact = usePublicCompact();
@@ -21,6 +22,42 @@ export default function PricingPage() {
   const [driverCount, setDriverCount] = useState(1);
 
   const monthlyPrice = 2 + driverCount;
+
+  if (servicePlansV2Enabled) return <>
+    <Head><title>Pricing | We Heart Paperwork</title><meta name="description"
+      content="Free compliance tracking, Assisted Tracking from $19 per month, or Managed Support from $48 per month. One clear monthly bill for paid plans." />
+      <link rel="canonical" href="https://weheartpaperwork.com/pricing" />
+      <meta property="og:title" content="Pricing | We Heart Paperwork" />
+      <meta property="og:description" content="Free compliance tracking, Assisted Tracking from $19 per month, or Managed Support from $48 per month. One clear monthly bill for paid plans." />
+      <meta property="og:url" content="https://weheartpaperwork.com/pricing" />
+      <meta property="og:type" content="website" />
+    </Head>
+    <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+      <PublicHeader />
+      <View style={{ maxWidth: 960, width: "100%", alignSelf: "center", padding: 24, gap: 18 }}>
+        <Text style={{ fontSize: 38, fontWeight: "800", color: "#1A1915" }}>Choose how much help you want</Text>
+        <Text style={{ fontSize: 17, lineHeight: 26, color: "#55554F" }}>Use the app yourself for free, have us watch your deadlines, or have us maintain verified tracking dates. Every paid price below includes app access, Company, active drivers, trucks, and trailers.</Text>
+        <View style={{ backgroundColor: "white", borderRadius: 14, padding: 20, gap: 8 }}>
+          <Text style={{ fontSize: 23, fontWeight: "800", color: "#27500A" }}>Free app · $0/month</Text>
+          <Text style={{ fontSize: 16, color: "#55554F" }}>You enter and maintain your dates, records, and completion history. The dashboard and reminders are included. No card required.</Text>
+          <Text style={{ fontSize: 16, color: "#55554F" }}>Optional one-time setup · $99: we help enter and verify your starting records, then hand the free dashboard back to you. Ongoing monitoring and personal follow-up are not included.</Text>
+        </View>
+        <View style={{ backgroundColor: "white", borderRadius: 14, padding: 20, gap: 8 }}>
+          <Text style={{ fontSize: 23, fontWeight: "800", color: "#27500A" }}>Assisted Tracking</Text>
+          <Text style={{ fontSize: 16, color: "#55554F" }}>You keep your records and dates current. We watch deadlines, alert you by service text when permitted or by phone, email filing instructions, and follow up. You complete the work and confirm it is done.</Text>
+          <Text style={{ fontSize: 16, fontWeight: "700" }}>0–1 driver $19 · 2–3 $29 · 4–6 $49 · 7–10 $69 per month</Text>
+        </View>
+        <View style={{ backgroundColor: "white", borderRadius: 14, padding: 20, gap: 8 }}>
+          <Text style={{ fontSize: 23, fontWeight: "800", color: "#27500A" }}>Managed Support</Text>
+          <Text style={{ fontSize: 16, color: "#55554F" }}>We organize and maintain verified tracking records, prepare the next steps, update your shared dashboard, and follow up on open work. You provide documents, complete or authorize filings and inspections, and pay outside fees.</Text>
+          <Text style={{ fontSize: 16, fontWeight: "700" }}>0–1 driver $48 · 2–3 $69 · 4–6 $99 · 7–10 $130 per month</Text>
+        </View>
+        <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>11 or more drivers: written custom quote. Your active driver count sets the paid tier; trucks and trailers do not add charges. Crossing a tier changes the next monthly bill, with no midcycle charge. We will notify you of the change. Your company completes filings and inspections and pays outside fees.</Text>
+        <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>One-time account setup: $99 for Assisted or Managed; optional for Free. Paid only once per company. Driver qualification file preparation: $99 per file when separately quoted. You see and accept the exact total before checkout. End paid help at the end of a paid period and keep the Free app and records.</Text>
+        <Link href={{ pathname: "/(auth)/login", params: { mode: "create" } }} style={{ color: "#27500A", fontSize: 19, fontWeight: "800" }}>Create your account ›</Link>
+      </View>
+    </ScrollView>
+  </>;
 
   return (
     <>

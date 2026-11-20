@@ -4,10 +4,10 @@ import { createUserWithEmailAndPassword, getIdTokenResult, sendPasswordResetEmai
 import { router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 
-import { auth } from "../../lib/firebase";
+import { auth, isStaging, servicePlansV2Enabled } from "../../lib/firebase";
 import AppStoreLink from "../../components/public/AppStoreLink";
 import { savePendingReferralCode } from "../../lib/referrals";
-import { hasOwnerReturn, rememberOwnerReturn } from "../../lib/ownerReturn";
+import { clearOwnerReturn, hasOwnerReturn, ownerReturnPath, rememberOwnerReturn } from "../../lib/ownerReturn";
 
 type AuthMode = "login" | "create";
 
@@ -30,8 +30,9 @@ export default function Login() {
   const params = useLocalSearchParams<{ ref?: string | string[]; mode?: string | string[]; returnTo?: string | string[] }>();
   const referralCode = firstParam(params.ref);
   const requestedReturnTo = firstParam(params.returnTo);
-  const returnTo = requestedReturnTo === "/review" || requestedReturnTo === "/owner-managed"
-    ? requestedReturnTo : isWeb && hasOwnerReturn() ? "/owner-managed" : null;
+  const returnTo = requestedReturnTo === "/review" || requestedReturnTo === "/owner-managed" ||
+    requestedReturnTo === "/owner-service-plans"
+    ? requestedReturnTo : isWeb && hasOwnerReturn() ? ownerReturnPath() : null;
   const requestedMode: AuthMode = isWeb && firstParam(params.mode) === "create" ? "create" : "login";
   const [mode, setMode] = useState<AuthMode>(requestedMode);
   const [email, setEmail] = useState("");
@@ -69,13 +70,20 @@ export default function Login() {
         await createUserWithEmailAndPassword(auth, cleanedEmail, password);
         router.replace("/(onboarding)/company");
       } else {
-        if (isWeb && returnTo === "/owner-managed") rememberOwnerReturn();
+        if (isWeb && returnTo === "/owner-managed") rememberOwnerReturn("/owner-managed");
+        if (isWeb && returnTo === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
         const signedIn = await signInWithEmailAndPassword(auth, cleanedEmail, password);
         if (isWeb && returnTo !== "/review") {
           const token = await getIdTokenResult(signedIn.user, true);
           if (token.claims.ownerAdmin === true) {
-            rememberOwnerReturn();
-            router.replace("/(app)/owner-managed");
+            const destination = returnTo === "/owner-service-plans" ? "/owner-service-plans" : "/owner-managed";
+            rememberOwnerReturn(destination);
+            router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : "/(app)/owner-managed") as any);
+            return;
+          }
+          clearOwnerReturn();
+          if (returnTo === "/owner-managed" || returnTo === "/owner-service-plans") {
+            router.replace("/(app)/dashboard");
             return;
           }
         }
@@ -173,7 +181,7 @@ export default function Login() {
           </View>
         ) : (
           <Text style={styles.companionNote}>
-            App access requires an active trial or subscription on your website account. Downloading the app does not create an account or activate access. If your company already has an account, use that account to sign in.
+            {isStaging ? "Complete company setup on the staging website, then choose the Free app or a paid help plan. Use that same account to sign in to the staging mobile test build." : servicePlansV2Enabled ? "Set up your account on weheartpaperwork.com, then sign in here with the same email. The tracking app is free; paid help is optional." : "App access requires an active trial or subscription on your website account. Downloading the app does not create an account or activate access. If your company already has an account, use that account to sign in."}
           </Text>
         )}
         <Text style={styles.version}>v{Constants.expoConfig?.version ?? "1.0.1"}</Text>

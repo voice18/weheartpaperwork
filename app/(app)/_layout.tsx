@@ -61,7 +61,7 @@ export default function AppLayout() {
 
       // Owner authorization is enforced by the workspace using ownerAdmin.
       // Do not require a customer subscription merely to reach that check.
-      if (Platform.OS === "web" && window.location.pathname === "/owner-managed") {
+      if (Platform.OS === "web" && ["/owner-managed", "/owner-service-plans"].includes(window.location.pathname)) {
         setBilling(null);
         setBillingLoaded(true);
         return;
@@ -76,6 +76,7 @@ export default function AppLayout() {
       unsubscribeCarrier = onSnapshot(
         carrierRef,
         (snapshot) => {
+          if (snapshot.metadata.fromCache) return;
           if (!snapshot.exists()) {
             setBilling(null);
             setBillingLoaded(false);
@@ -127,14 +128,15 @@ export default function AppLayout() {
   }
 
   if (!isAuthenticated) {
-    if (Platform.OS === "web" && pathname === "/owner-managed") rememberOwnerReturn();
-    router.replace(pathname === "/owner-managed"
-      ? { pathname: "/(auth)/login", params: { returnTo: "/owner-managed" } }
+    if (Platform.OS === "web" && pathname === "/owner-managed") rememberOwnerReturn("/owner-managed");
+    if (Platform.OS === "web" && pathname === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
+    router.replace(["/owner-managed", "/owner-service-plans"].includes(pathname)
+      ? { pathname: "/(auth)/login", params: { returnTo: pathname } }
       : "/(auth)/login");
     return;
   }
 
-  if (Platform.OS === "web" && pathname === "/owner-managed") return;
+  if (Platform.OS === "web" && ["/owner-managed", "/owner-service-plans"].includes(pathname)) return;
 
   const hasAccess =
     hasBillingAccess(billing);
@@ -146,7 +148,8 @@ const isSubscriptionPage =
 const isFirstSignup = Platform.OS === "web" && !billing?.status &&
   billing?.hasUsedTrial !== true && !billing?.trialEndsAt;
 const isSignupPage = isFirstSignup &&
-  (pathname.endsWith("/service-choice") || pathname.endsWith("/managed-tracking") || isSubscriptionPage);
+  (pathname.endsWith("/service-choice") || pathname.endsWith("/service-plan") ||
+    pathname.endsWith("/managed-tracking") || isSubscriptionPage);
 
 if (!hasAccess) {
   if (!isSubscriptionPage && !isSignupPage) {

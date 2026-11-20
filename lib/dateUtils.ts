@@ -52,6 +52,11 @@ export function inputToIso(input: string): string {
   return `${isoYear}-${isoMonth}-${isoDay}`;
 }
 
+/** Empty optional date stays empty; an invalid entered date returns null. */
+export function optionalInputToIso(input: string): string | null {
+  return input.trim() ? inputToIso(input) || null : "";
+}
+
 export function isoToInput(iso: string): string {
   if (!iso) {
     return "";

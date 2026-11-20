@@ -28,6 +28,9 @@ import { formatDateInput, inputToIso, isoToInput } from "../../lib/dateUtils";
 import PersistedDateInput from "./PersistedDateInput";
 import RequirementCardHeader from "./RequirementCardHeader";
 import { deadlineStatus } from "./deadlineStatus";
+import Form2290Editor from "./Form2290Editor";
+import { Form2290Review, form2290Period, form2290PeriodsToShow, form2290State } from "../../lib/form2290";
+import { saveForm2290 } from "../../lib/saveForm2290";
 
 type VehicleType = "truck" | "trailer";
 type VehicleStatus = "active" | "inactive";
@@ -45,6 +48,7 @@ export type FleetVehicle = {
   registrationExpiration?: string;
   registrationPermanent?: boolean;
   inspectionExpiration?: string;
+  form2290Periods?: Record<string, Form2290Review>;
   status?: VehicleStatus;
   inactiveAt?: unknown;
 };
@@ -184,6 +188,9 @@ export default function FleetPanel({ managedUnitIds = [] }: { managedUnitIds?: s
         registrationExpiration: "",
         registrationPermanent: false,
         inspectionExpiration: "",
+        form2290Periods: draft.type === "truck" ? {
+          [form2290Period(localDateString())]: { weight: "unknown", use: "unknown", filing: "unknown" },
+        } : {},
         status: "active",
         createdAt: serverTimestamp(),
         lastUpdated: serverTimestamp(),
@@ -468,6 +475,10 @@ function VehicleCard(props: {
         />
         <View style={styles.summaryDivider} />
         <DeadlineSummary label="Annual inspection" date={vehicle.inspectionExpiration || ""} />
+        {vehicle.type === "truck" && <View style={styles.summaryItem}>
+          <Text style={styles.summaryLabel}>Form 2290</Text>
+          <Text style={styles.summaryDate}>{form2290State(vehicle, form2290Period(localDateString()), localDateString()).label}</Text>
+        </View>}
       </View>
 
       {props.open && (
@@ -530,6 +541,9 @@ function VehicleCard(props: {
             <View style={styles.permanentStatus}><Text style={styles.permanentStatusText}>Permanent — no expiration</Text></View>
           )}
           <DeadlineEditor vehicleId={vehicle.id} field="inspectionExpiration" label="Annual DOT inspection expiration / next due date" value={vehicle.inspectionExpiration || ""} mode="rolling" onSave={inspectionExpiration => props.updateVehicleDate(vehicle, "inspectionExpiration", inspectionExpiration)} onComplete={(completionDate, nextDueDate) => props.renewDeadline(vehicle, "inspectionExpiration", completionDate, nextDueDate)} />
+          {vehicle.type === "truck" && form2290PeriodsToShow(vehicle, localDateString()).map(period =>
+            <Form2290Editor key={period} truck={vehicle} period={period}
+              onSave={(review, year) => saveForm2290(vehicle.id, review, year)} />)}
 
           <View style={styles.removeArea}>
             <TouchableOpacity onPress={() => props.archiveVehicle(vehicle)} style={styles.removeButton}>

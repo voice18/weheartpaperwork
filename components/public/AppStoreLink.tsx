@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type PressableProps } from "react-native";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "../../lib/appStore";
+import { isStaging, servicePlansV2Enabled } from "../../lib/firebase";
 
 const WebLink = Pressable as ComponentType<PressableProps & {
   href: string;
@@ -26,6 +27,10 @@ export default function AppStoreLink({ prominent = false, existingAccount = fals
 
   if (Platform.OS !== "web") return null;
 
+  if (isStaging) return <View style={styles.container}>
+    <Text style={styles.note}>The staging mobile test builds use this same staging account. Public App Store and Google Play downloads use the live service and cannot sign in to this test account.</Text>
+  </View>;
+
   const storeLinks = deviceStore === "android"
     ? [{ href: ANDROID_PLAY_STORE_URL, label: prominent ? "Download on Google Play" : "Get the Android app", accessibilityLabel: "Download We Heart Paperwork on Google Play (opens in a new tab)" }]
     : deviceStore === "apple"
@@ -36,7 +41,9 @@ export default function AppStoreLink({ prominent = false, existingAccount = fals
         ];
 
   return <View style={styles.container}>
-    <Text style={styles.note}>{existingAccount ? "The companion app uses your website account. An active trial or subscription is required for access." : "Companion app — website account required. Sign up and complete setup at weheartpaperwork.com first, then sign in to the app with the same email and password. An active trial or subscription is required."}</Text>
+    <Text style={styles.note}>{servicePlansV2Enabled
+      ? existingAccount ? "The companion app uses your website account and its Free or paid plan." : "Set up your website account first, then sign in to the app with the same email and password. The tracking app is free; paid help is optional."
+      : existingAccount ? "The companion app uses your website account. An active trial or subscription is required for access." : "Companion app — website account required. Sign up and complete setup at weheartpaperwork.com first, then sign in to the app with the same email and password. An active trial or subscription is required."}</Text>
     {!existingAccount && <WebLink href="https://weheartpaperwork.com/login?mode=create" hrefAttrs={{ target: "_self", rel: "" }} accessibilityRole="link" style={styles.link}><Text style={styles.linkText}>Create your website account</Text></WebLink>}
     {storeLinks.map(store => (
       <WebLink key={store.href} href={store.href} hrefAttrs={{ target: "_blank", rel: "noopener noreferrer" }} accessibilityRole="link" accessibilityLabel={store.accessibilityLabel} style={prominent ? styles.button : styles.link}>

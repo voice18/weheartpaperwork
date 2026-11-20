@@ -1,13 +1,20 @@
 const KEY = "whp_owner_return_after_login";
 
-export function rememberOwnerReturn(): void {
+export function rememberOwnerReturn(path: "/owner-managed" | "/owner-service-plans" = "/owner-managed"): void {
   if (typeof window === "undefined") return;
-  try { window.sessionStorage.setItem(KEY, "1"); } catch { /* Browsing can still continue without session storage. */ }
+  try { window.sessionStorage.setItem(KEY, path); } catch { /* Browsing can still continue without session storage. */ }
 }
 
 export function hasOwnerReturn(): boolean {
   if (typeof window === "undefined") return false;
-  try { return window.sessionStorage.getItem(KEY) === "1"; } catch { return false; }
+  try { return ["1", "/owner-managed", "/owner-service-plans"].includes(window.sessionStorage.getItem(KEY) || ""); } catch { return false; }
+}
+
+export function ownerReturnPath(): "/owner-managed" | "/owner-service-plans" {
+  if (typeof window === "undefined") return "/owner-managed";
+  try { return window.sessionStorage.getItem(KEY) === "/owner-service-plans"
+    ? "/owner-service-plans" : "/owner-managed"; }
+  catch { return "/owner-managed"; }
 }
 
 export function clearOwnerReturn(): void {

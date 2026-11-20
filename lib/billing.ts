@@ -1,6 +1,7 @@
 import { Timestamp } from "firebase/firestore";
 
 export type BillingStatus =
+  | "free"
   | "trialing"
   | "active"
   | "past_due"
@@ -37,6 +38,7 @@ export function hasBillingAccess(
   }
 
   return (
+    billing.status === "free" ||
     billing.status === "trialing" ||
     billing.status === "active"
   );

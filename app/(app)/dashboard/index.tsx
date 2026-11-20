@@ -29,6 +29,10 @@ import { useManagedSupportAvailability } from "../../../lib/useManagedSupportAva
 import SignalCards from "../../../components/dashboard/SignalCards";
 import RequirementRow from "../../../components/dashboard/RequirementRow";
 import CompanyRequirements from "../../../components/dashboard/CompanyRequirements";
+import Form2290CompanyCard from "../../../components/dashboard/Form2290CompanyCard";
+import { Annual2290Record, annual2290ReminderDate } from "../../../lib/annual2290";
+import { form2290Countdown, form2290PeriodsToShow, form2290State } from "../../../lib/form2290";
+import { localDateString } from "../../../lib/requirements";
 import CustomRequirementsPanel from "../../../components/dashboard/CustomRequirementsPanel";
 import DriversPanel from "../../../components/dashboard/DriversPanel";
 import FleetPanel, {
@@ -81,7 +85,7 @@ export default function DashboardScreen() {
   setApplicable,
 } = useComplianceStore();
 
-  const [filter, setFilter] = useState<"od"|"sn"|"up"|null>(null);
+  const [filter, setFilter] = useState<"od"|"sn"|"up"|"info"|null>(null);
   const [tab, setTab] =
   useState<"overview" | "company" | "drivers" | "fleet">("overview");
   useEffect(() => {
@@ -93,7 +97,11 @@ export default function DashboardScreen() {
 
   const [drivers, setDrivers] = useState<any[]>([]);
   const [vehicles, setVehicles] = useState<FleetVehicle[]>([]);
+  const [annual2290, setAnnual2290] = useState<Annual2290Record | null>(null);
   const [companyName, setCompanyName] = useState("");
+  const [accountBillingStatus, setAccountBillingStatus] = useState("");
+  const [paidHelp, setPaidHelp] = useState<{ status?: string; plan?: string;
+    setupStatus?: string; servicePlanVersion?: number; cancelAtPeriodEnd?: boolean } | null>(null);
   const [managedCoverage, setManagedCoverage] = useState<ManagedCoverage | null>(null);
   const [managedActivity, setManagedActivity] = useState<{ id: string; type: string; itemLabel: string; nextDueDate?: string; createdAt?: any }[]>([]);
   const [customReqs, setCustomReqs] = useState<any[]>([]);
@@ -109,7 +117,15 @@ export default function DashboardScreen() {
     const data = snap.data();
 
     setCompanyName(data?.companyName || "");
+    setAccountBillingStatus(data?.billing?.status || "");
   });
+
+  const unsubPaidHelp = onSnapshot(doc(db, "managedServiceBilling", user.uid),
+    snapshot => setPaidHelp(snapshot.exists() ? snapshot.data() : null),
+    () => setPaidHelp(null));
+  const unsubAnnual2290 = onSnapshot(doc(db, "carriers", user.uid, "compliance", "form2290Annual"),
+    snapshot => setAnnual2290(snapshot.exists() ? snapshot.data() as Annual2290Record : null),
+    () => setAnnual2290(null));
 
   const unsubManaged = onSnapshot(doc(db, "managedServiceCoverage", user.uid),
     snapshot => setManagedCoverage(snapshot.exists() ? snapshot.data() as ManagedCoverage : null),
@@ -155,6 +171,8 @@ export default function DashboardScreen() {
     unsubVehicles();
     unsubCarrier();
     unsubManaged();
+    unsubPaidHelp();
+    unsubAnnual2290();
     unsubActivity();
   };
 }, []);
@@ -166,7 +184,9 @@ export default function DashboardScreen() {
     </View>
   );
 
-  const reqs = buildReqs(compliance, usdotNumber);
+  // Form 2290 is derived from the current-period truck records below. The
+  // legacy company-wide August 31 date is not a filing determination.
+  const reqs = buildReqs(compliance, usdotNumber).filter(item => item.id !== "tax2290");
   
   const driverReqs = drivers.flatMap((driver: any) => [
   {
@@ -225,12 +245,56 @@ const vehicleReqs = vehicleDeadlineItems(vehicles).filter((r: any) => {
   const u = urgency(r);
   return u === "od" || u === "sn" || u === "up";
 });
-const allTrackedReqs = [...allReqs, ...vehicleReqs];
+const today = localDateString();
+// The optional Company reminder is a review target, separate from each truck's
+// actual Form 2290 filing deadline. A late opt-in never creates a tax overdue.
+const annualReviewDue = annual2290ReminderDate(annual2290, today);
+const annualReviewReqs = annualReviewDue ? [{
+  id: `company:form2290Annual:${annualReviewDue.slice(0, 4)}`,
+  n: "Form 2290 annual filing review · July-use trucks",
+  f: "Company review reminder · not an IRS filing deadline",
+  due: annualReviewDue,
+  completed: false,
+  applicable: true,
+  attentionDays: 15,
+}] : [];
+const form2290Reqs = vehicles.filter(vehicle => vehicle.status !== "inactive" && vehicle.type === "truck")
+  .flatMap(vehicle => form2290PeriodsToShow(vehicle, today)
+    .map(period => ({ vehicle, period, state: form2290State(vehicle, period, today) })))
+  .flatMap(row => {
+    const countdown = form2290Countdown(row.state);
+    if (!countdown) return [];
+    return [{ id: `vehicle:${row.vehicle.id}:2290:${row.period}`,
+      n: `Truck ${row.vehicle.unitNumber || "—"} — ${countdown.action === "file" ? "File Form 2290" : "Confirm Form 2290 filing"}`,
+      due: countdown.due, completed: false, applicable: true, attentionDays: 30 }];
+  });
+const form2290NeedsInfo = vehicles.filter(vehicle => vehicle.status !== "inactive" && vehicle.type === "truck")
+  .flatMap(vehicle => form2290PeriodsToShow(vehicle, today)
+    .map(period => ({ vehicle, period, state: form2290State(vehicle, period, today) })))
+  .filter(row => (row.state.kind === "needs_review" || row.state.kind === "proof_needed")
+    && !form2290Countdown(row.state))
+  .map(row => ({ id: `vehicle:${row.vehicle.id}:2290-review:${row.period}`,
+    n: `Truck ${row.vehicle.unitNumber || "—"} — Form 2290: ${row.state.label}`,
+    due: null, completed: false, applicable: true }));
+const allTrackedReqs = [...allReqs, ...vehicleReqs, ...annualReviewReqs, ...form2290Reqs];
   const od   = allTrackedReqs.filter(r => urgency(r) === "od");
   const sn   = allTrackedReqs.filter(r => urgency(r) === "sn");
   const up   = allTrackedReqs.filter(r => urgency(r) === "up");
-  const exc  = [...od, ...sn, ...up];
-  const active = filter === "od" ? od : filter === "sn" ? sn : filter === "up" ? up : exc;
+  const info = form2290NeedsInfo;
+  const exc  = [...od, ...sn, ...up, ...info];
+  const active = filter === "od" ? od : filter === "sn" ? sn : filter === "up" ? up : filter === "info" ? info : exc;
+  // Early V2 activations stored null for the unit scope. The owner queue treats
+  // that as all active units; show the same scope until those accounts are migrated.
+  const legacyV2Scope = managedCoverage?.status === "active" &&
+    managedCoverage.servicePlanVersion === 2 && !managedCoverage.managedUnitIds;
+  const managedDriverIds = managedCoverage?.status === "active"
+    ? managedCoverage.managedUnitIds?.driverIds ??
+      (legacyV2Scope ? drivers.filter(driver => driver.status !== "inactive").map(driver => driver.id) : [])
+    : [];
+  const managedVehicleIds = managedCoverage?.status === "active"
+    ? managedCoverage.managedUnitIds?.vehicleIds ??
+      (legacyV2Scope ? vehicles.filter(vehicle => vehicle.status !== "inactive").map(vehicle => vehicle.id) : [])
+    : [];
 
       return (
       <KeyboardAwareScrollView
@@ -251,7 +315,9 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs];
       usdotNumber={usdotNumber}
     />
       <IPhoneAppCard />
-      <ManagedCoverageNotice coverage={managedCoverage} />
+      <ManagedCoverageNotice coverage={managedCoverage}
+        activeDriverCount={drivers.filter(driver => driver.status !== "inactive").length}
+        activeVehicleCount={vehicles.filter(vehicle => vehicle.status !== "inactive").length} />
       {managedCoverage?.status === "active" && managedActivity.length > 0 &&
         <View style={{ backgroundColor: "#F5F7F0", borderRadius: 12, padding: 14, marginBottom: 15 }}>
           <Text style={{ color: "#27500A", fontWeight: "800", fontSize: 16 }}>Updates from We Heart Paperwork</Text>
@@ -262,17 +328,32 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs];
             {row.type === "date_updated" && row.nextDueDate ? " · Next due " + row.nextDueDate : ""}
           </Text>)}
         </View>}
-      {Platform.OS === "web" && tab === "overview" && (managedAvailable === true || managedCoverage?.status === "active") && <TouchableOpacity
-        onPress={() => router.push("/(app)/managed-tracking" as any)}
+      {Platform.OS === "web" && tab === "overview" && (managedAvailable === true ||
+        managedCoverage?.status === "active" || paidHelp?.servicePlanVersion === 2) && <TouchableOpacity
+        onPress={() => router.push((accountBillingStatus === "free" || paidHelp?.servicePlanVersion === 2
+          ? "/(app)/service-plan" : "/(app)/managed-tracking") as any)}
         style={{ backgroundColor: "#F2F7EB", borderColor: "#B8CBA7", borderWidth: 1,
           borderRadius: 12, padding: 15, marginBottom: 16 }}>
         <Text style={{ color: "#27500A", fontWeight: "800", fontSize: 16 }}>
-          {managedCoverage?.status === "active" ? "Review your managed support" : "Want help managing your deadlines?"}
+          {paidHelp?.servicePlanVersion === 2 && paidHelp.cancelAtPeriodEnd ? "Paid help is ending at period end"
+            : paidHelp?.servicePlanVersion === 2 && ["active", "trialing", "past_due"].includes(paidHelp.status || "")
+              ? paidHelp.setupStatus === "complete" ? "Review your paid support" : "Your paid setup is underway"
+              : managedCoverage?.status === "active" ? "Review your managed support"
+                : accountBillingStatus === "free" ? "Choose your level of help" : "Want help managing your deadlines?"}
         </Text>
         <Text style={{ color: "#4F5149", marginTop: 5, lineHeight: 20 }}>
-          Choose Company, Driver, or Fleet help after your app is set up. Your current tracking keeps working.
+          {paidHelp?.servicePlanVersion === 2 && ["active", "trialing", "past_due"].includes(paidHelp.status || "")
+            ? paidHelp.cancelAtPeriodEnd ? "Your free dashboard and records will remain available."
+              : paidHelp.setupStatus === "complete"
+                ? "Your shared tracking and support details are in your plan."
+                : "Payment is confirmed. We are checking your records and will confirm when support starts."
+            : accountBillingStatus === "free"
+              ? "Your app and reminders are free. Assisted and Managed help are optional."
+              : "Choose Company, Driver, or Fleet help after your app is set up. Your current tracking keeps working."}
         </Text>
-        <Text style={{ color: "#27500A", fontWeight: "800", marginTop: 8 }}>See support options ›</Text>
+        <Text style={{ color: "#27500A", fontWeight: "800", marginTop: 8 }}>
+          {paidHelp?.servicePlanVersion === 2 ? "View plan status ›" : "See support options ›"}
+        </Text>
       </TouchableOpacity>}
 
       <View style={{ flexDirection: "row", gap: 8, marginBottom: 16 }}>
@@ -341,6 +422,7 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs];
       overdueCount={od.length}
       soonCount={sn.length}
       upcomingCount={up.length}
+      needsInfoCount={info.length}
       filter={filter}
       setFilter={setFilter}
     />
@@ -416,13 +498,16 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs];
         (filter ? active : exc).map((item, index) => {
           const isDriverItem = String(item.id).startsWith("driver-");
           const isVehicleItem = String(item.id).startsWith("vehicle:");
+          const needsInfo = String(item.id).includes(":2290-review:");
           const itemUrgency = urgency(item);
 
           const daysRemaining =
         item.due ? daysFrom(item.due) : null;
 
                 const statusText =
-        itemUrgency === "od"
+        needsInfo
+          ? "Needs info"
+          : itemUrgency === "od"
           ? "Overdue"
           : daysRemaining === 0
             ? "Due today"
@@ -431,14 +516,18 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs];
               : "Upcoming";
 
           const statusColor =
-            itemUrgency === "od"
+            needsInfo
+              ? "#6B4A16"
+              : itemUrgency === "od"
               ? "#A32D2D"
               : itemUrgency === "sn"
                 ? "#854F0B"
                 : "#185FA5";
 
           const statusBackground =
-            itemUrgency === "od"
+            needsInfo
+              ? "#F5EEE2"
+              : itemUrgency === "od"
               ? "#FCEBEB"
               : itemUrgency === "sn"
                 ? "#FAEEDA"
@@ -551,26 +640,27 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs];
       onUndo={markIncomplete}
       onSetUsdot={setUsdot}
       onSetApplicable={setApplicable}
+      form2290Card={<Form2290CompanyCard vehicles={vehicles} annualReview={annual2290} goFleet={() => setTab("fleet")} />}
     />
     <CustomRequirementsPanel onItemsChange={setCustomReqs} />
   </>
 ) : tab === "drivers" ? (
   <>
     <ManagedCoverageNotice coverage={managedCoverage} area="drivers"
+      activeDriverCount={drivers.filter(driver => driver.status !== "inactive").length}
       unmanagedCount={managedCoverage?.managedUnitIds?.driverIds
         ? drivers.filter(driver => driver.status !== "inactive" &&
           !managedCoverage.managedUnitIds!.driverIds!.includes(driver.id)).length : 0} />
-    <DriversPanel managedUnitIds={managedCoverage?.status === "active"
-      ? managedCoverage.managedUnitIds?.driverIds : []} />
+    <DriversPanel managedUnitIds={managedDriverIds} />
   </>
 ) : (
   <>
     <ManagedCoverageNotice coverage={managedCoverage} area="fleet"
+      activeVehicleCount={vehicles.filter(vehicle => vehicle.status !== "inactive").length}
       unmanagedCount={managedCoverage?.managedUnitIds?.vehicleIds
         ? vehicles.filter(vehicle => vehicle.status !== "inactive" &&
           !managedCoverage.managedUnitIds!.vehicleIds!.includes(vehicle.id)).length : 0} />
-    <FleetPanel managedUnitIds={managedCoverage?.status === "active"
-      ? managedCoverage.managedUnitIds?.vehicleIds : []} />
+    <FleetPanel managedUnitIds={managedVehicleIds} />
   </>
 )}
  </KeyboardAwareScrollView>

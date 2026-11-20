@@ -26,6 +26,7 @@ import { recordReferralParticipation } from "./referralEligibility";
 import { isLiveAppSubscription, isManagedSubscription } from "./subscriptionKinds";
 import { blocksAppOnlyCheckoutForManagedSignup, handleManagedCheckout, managedItems, scheduleManagedCancellation, syncManagedSubscription } from "./managedQuotes";
 import { quoteUsesCurrentManagedRates } from "./managedPricing";
+import { handleFreeSetupV2Checkout, handleServicePlanV2Checkout, syncServicePlanV2Subscription } from "./servicePlansV2";
 import { managedIntake } from "./managedIntake";
 import { managedRoster } from "./managedRoster";
 import { requireManagedSupportAvailable } from "./managedRollout";
@@ -48,6 +49,8 @@ import {
   getAlertDecision,
   notificationDueDate,
 } from "./notificationPolicy";
+import { Form2290Truck, form2290Countdown, form2290Period, form2290PeriodsToShow, form2290PublishedDue, form2290Review, form2290State } from "./sharedForm2290";
+import { annual2290ReminderDate } from "./sharedAnnual2290";
 
 
 admin.initializeApp();
@@ -277,7 +280,6 @@ async function ensureBuiltInComplianceDocs(
   const year = Number(today.slice(0, 4));
   const defaults: Record<string, string | null> = {
     mcs150: calculatedMcs150DueDate(carrierDoc.data().usdotNumber),
-    tax2290: `${year}-08-31`,
     "fmcsa-portal": null,
     ucr: `${year}-12-31`,
     ifta: `${year}-12-31`,
@@ -405,7 +407,8 @@ export const dailyComplianceCheck = functions.scheduler.onSchedule(
       if (
         carrierData.deletingAccount === true ||
         (carrierData.billing?.status !== "active" &&
-          carrierData.billing?.status !== "trialing")
+          carrierData.billing?.status !== "trialing" &&
+          carrierData.billing?.status !== "free")
       ) {
         continue;
       }
@@ -445,7 +448,18 @@ export const dailyComplianceCheck = functions.scheduler.onSchedule(
 
       const reminderCandidates: ReminderCandidate[] = [];
 
+      const annual2290 = compSnap.docs.find(row => row.id === "form2290Annual")?.data();
+      const annualReviewDue = annual2290ReminderDate(annual2290, todayKey);
+      if (annualReviewDue) reminderCandidates.push({
+        itemId: `company:form2290Annual:${annualReviewDue.slice(0, 4)}`,
+        label: "Review Form 2290 for July-use trucks; confirm each VIN and filing status",
+        days: daysUntil(annualReviewDue), dueDate: annualReviewDue,
+      });
+
       for (const compDoc of compSnap.docs) {
+        // Form 2290 is reviewed by truck and tax period. Legacy automatic
+        // company dates must never generate a filing reminder.
+        if (compDoc.id === "tax2290") continue;
         if (
           !COMPANY_REQUIREMENT_IDS.has(
             compDoc.id
@@ -564,6 +578,20 @@ const vehiclesSnap = await db
   .collection("vehicles")
   .get();
 
+// Materialize an unknown review once per active truck and tax year. This keeps
+// an unanswered June filing visible after the following July 1 rollover.
+const taxPeriod = form2290Period(getTodayKey());
+const missing2290 = vehiclesSnap.docs.filter(row => row.data().type === "truck"
+  && row.data().status !== "inactive" && !row.data().form2290Periods?.[taxPeriod]);
+for (let start = 0; start < missing2290.length; start += 450) {
+  const batch = db.batch();
+  for (const row of missing2290.slice(start, start + 450)) {
+    batch.update(row.ref, new admin.firestore.FieldPath("form2290Periods", taxPeriod),
+      { weight: "unknown", use: "unknown", filing: "unknown" });
+  }
+  await batch.commit();
+}
+
 for (const vehicleDoc of vehiclesSnap.docs) {
   const vehicleData = vehicleDoc.data();
 
@@ -605,6 +633,22 @@ for (const vehicleDoc of vehiclesSnap.docs) {
       dueDate,
       legacyState: vehicleData.reminderStates?.[deadline.itemType],
     });
+  }
+  if (vehicleData.type === "truck") {
+    const truck = { id: vehicleDoc.id, ...vehicleData } as Form2290Truck;
+    for (const period of form2290PeriodsToShow(truck, getTodayKey())) {
+      const state = form2290State(truck, period, getTodayKey());
+      const countdown = form2290Countdown(state);
+      if (countdown) {
+        const review = form2290Review(truck, period);
+        const calculatedDate = !review.verifiedDueDate && !form2290PublishedDue(period, review.firstUseMonth);
+        reminderCandidates.push({
+          itemId: `vehicle:${vehicleDoc.id}:2290:${period}`,
+          label: `Truck ${unitNumber} — ${countdown.action === "file" ? "File Form 2290" : "Confirm Form 2290 filing"}${calculatedDate ? " · check IRS date" : ""}`,
+          days: daysUntil(countdown.due), dueDate: countdown.due,
+        });
+      }
+    }
   }
 }
         for (const user of users) {
@@ -937,6 +981,62 @@ export const checkNotificationPushReceipts = functions.scheduler.onSchedule(
   }
 );
 
+async function removeAccountStripeBilling(
+  carrierId: string,
+  carrierCustomerId: unknown
+): Promise<string[]> {
+  const [serviceBilling, managedBilling, serviceQuote, setupCheckout] = await Promise.all([
+    db.collection("servicePlanBillingV2").doc(carrierId).get(),
+    db.collection("managedServiceBilling").doc(carrierId).get(),
+    db.collection("servicePlanQuotesV2").doc(carrierId).get(),
+    db.collection("serviceSetupCheckoutV2").doc(carrierId).get(),
+  ]);
+  const stripe = new Stripe(stripeSecretKey.value());
+  const customers = new Set<string>();
+  if (typeof carrierCustomerId === "string" && carrierCustomerId.startsWith("cus_"))
+    customers.add(carrierCustomerId);
+
+  // A checkout may have completed before its webhook writes the billing record.
+  // Expire open checkouts and discover already-created subscriptions directly.
+  for (const sessionId of [serviceQuote.data()?.checkoutSessionId,
+    setupCheckout.data()?.sessionId]) {
+    if (typeof sessionId !== "string" || !sessionId.startsWith("cs_")) continue;
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.metadata?.carrierId !== carrierId && session.client_reference_id !== carrierId)
+      throw new Error(`Checkout ${sessionId} belongs to a different company.`);
+    if (session.status === "open") await stripe.checkout.sessions.expire(sessionId);
+    if (session.status === "complete" && typeof session.customer === "string")
+      customers.add(session.customer);
+  }
+
+  for (const billing of [serviceBilling.data(), managedBilling.data()]) {
+    const subscriptionId = billing?.stripeSubscriptionId;
+    if (typeof subscriptionId !== "string" || !subscriptionId.startsWith("sub_")) continue;
+    try {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+      if (subscription.metadata.carrierId !== carrierId)
+        throw new Error(`Subscription ${subscriptionId} belongs to a different company.`);
+      if (typeof subscription.customer === "string") customers.add(subscription.customer);
+    } catch (error: any) {
+      if (error?.code !== "resource_missing" && error?.statusCode !== 404) throw error;
+      const customerId = billing?.stripeCustomerId;
+      if (typeof customerId === "string" && customerId.startsWith("cus_"))
+        customers.add(customerId);
+    }
+  }
+
+  // Stripe immediately cancels every active subscription when its customer is deleted.
+  // This covers both the old app customer and V2 Checkout's separate customer.
+  for (const customerId of customers) {
+    try {
+      await stripe.customers.del(customerId);
+    } catch (error: any) {
+      if (error?.code !== "resource_missing" && error?.statusCode !== 404) throw error;
+    }
+  }
+  return [...customers];
+}
+
 export const deleteAccount = onCall(
   {
     region: "us-central1",
@@ -1015,75 +1115,18 @@ const carrierId = userId;
             ?.stripeCustomerId
         : null;
 
-    // Remove Stripe billing first so the customer cannot
-    // continue being charged if a later cleanup step fails.
-    if (stripeCustomerId) {
-      const stripe = new Stripe(
-        stripeSecretKey.value()
-      );
-
-      try {
-        await stripe.customers.del(
-          stripeCustomerId
-        );
-
-        console.log(
-          "Stripe customer deleted during account deletion",
-          {
-            userId,
-            carrierId,
-            stripeCustomerId,
-          }
-        );
-      } catch (error: any) {
-        const isMissingCustomer =
-          error?.code === "resource_missing" ||
-          error?.statusCode === 404;
-
-        if (!isMissingCustomer) {
-          console.error(
-            "Stripe customer deletion failed",
-            {
-              userId,
-              carrierId,
-              stripeCustomerId,
-              error,
-            }
-          );
-
-          if (carrierSnapshot.exists) {
-            try {
-              await carrierRef.update({
-                deletingAccount: false,
-                deletingAccountStartedAt:
-                  admin.firestore.FieldValue.delete(),
-              });
-            } catch (resetError) {
-              console.error(
-                "Unable to reset account deletion flag",
-                {
-                  userId,
-                  carrierId,
-                  resetError,
-                }
-              );
-            }
-          }
-          throw new HttpsError(
-            "internal",
-            "Billing could not be removed. Please try deleting your account again."
-          );
-        }
-
-        console.log(
-          "Stripe customer was already deleted",
-          {
-            userId,
-            carrierId,
-            stripeCustomerId,
-          }
-        );
-      }
+    // Stop every paid plan before deleting the account or its billing references.
+    let stripeCustomerIds: string[];
+    try {
+      stripeCustomerIds = await removeAccountStripeBilling(carrierId, stripeCustomerId);
+    } catch (error) {
+      console.error("Stripe billing removal failed during account deletion", { carrierId, error });
+      if (carrierSnapshot.exists) await carrierRef.update({
+        deletingAccount: false,
+        deletingAccountStartedAt: admin.firestore.FieldValue.delete(),
+      });
+      throw new HttpsError("internal",
+        "Billing could not be removed. Please try deleting your account again.");
     }
 
     // Remove notification delivery/history records belonging
@@ -1175,8 +1218,8 @@ const carrierId = userId;
     // Preserve code tombstones and financial identities, remove the user-owned
     // code lookup. A late refund can still resolve the deleted company.
     referralWriter.delete(referralCodeOwnerRef);
-    if (stripeCustomerId) referralWriter.set(
-      db.collection("referralBillingIdentities").doc(stripeCustomerId),
+    for (const customerId of stripeCustomerIds) referralWriter.set(
+      db.collection("referralBillingIdentities").doc(customerId),
       { carrierId, deletedAt: admin.firestore.FieldValue.serverTimestamp() },
       { merge: true }
     );
@@ -1316,17 +1359,8 @@ async function resumeStalledDeletion(
 ): Promise<void> {
   const carrierId = carrierSnapshot.id;
   const carrierRef = carrierSnapshot.ref;
-  const stripeCustomerId = carrierSnapshot.data()?.billing?.stripeCustomerId;
-
-  if (typeof stripeCustomerId === "string" && stripeCustomerId) {
-    const stripe = new Stripe(stripeSecretKey.value());
-    try {
-      await stripe.customers.del(stripeCustomerId);
-    } catch (error: any) {
-      const missing = error?.code === "resource_missing" || error?.statusCode === 404;
-      if (!missing) throw error;
-    }
-  }
+  await removeAccountStripeBilling(carrierId,
+    carrierSnapshot.data()?.billing?.stripeCustomerId);
 
   await Promise.all([
     deleteDocumentsByUserOrCarrier("notificationRuns", carrierId, carrierId),
@@ -1729,6 +1763,17 @@ export const refreshBillingStatus = onCall(
     }
 
     const billing = carrierSnapshot.data()?.billing ?? {};
+    if (billing.freeStartedAt) {
+      if (billing.status !== "free") {
+        await carrierSnapshot.ref.update({
+          "billing.status": "free",
+          "billing.stripeSubscriptionId": null,
+          "billing.monthlyAmountCents": 0,
+          "billing.updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+      return { repaired: billing.status !== "free", status: "free" };
+    }
     const stripeCustomerId = billing.stripeCustomerId;
     const savedSubscriptionId = billing.stripeSubscriptionId;
 
@@ -2917,6 +2962,16 @@ if (eventClaimed === "busy") {
         const session =
           event.data.object as Stripe.Checkout.Session;
 
+        if (session.metadata?.serviceKind === "free_setup_v2") {
+          await handleFreeSetupV2Checkout(session);
+          break;
+        }
+
+        if (session.metadata?.serviceKind === "service_plan_v2") {
+          await handleServicePlanV2Checkout(stripe, session);
+          break;
+        }
+
         if (session.metadata?.serviceKind === "managed") {
           await handleManagedCheckout(db, stripe, session);
           break;
@@ -2953,6 +3008,11 @@ if (eventClaimed === "busy") {
           await stripe.subscriptions.retrieve(
             eventSubscription.id
           );
+
+        if (latestSubscription.metadata.serviceKind === "service_plan_v2") {
+          await syncServicePlanV2Subscription(latestSubscription);
+          break;
+        }
 
         if (latestSubscription.metadata.serviceKind === "managed") {
           await syncManagedSubscription(db, stripe, latestSubscription);
@@ -3006,6 +3066,11 @@ if (eventClaimed === "busy") {
           eventSubscription.id
         );
 
+      if (latestSubscription.metadata.serviceKind === "service_plan_v2") {
+        await syncServicePlanV2Subscription(latestSubscription);
+        break;
+      }
+
       if (latestSubscription.metadata.serviceKind === "managed") {
         await syncManagedSubscription(db, stripe, latestSubscription);
         break;
@@ -3038,6 +3103,11 @@ if (eventClaimed === "busy") {
       case "customer.subscription.deleted": {
         const subscription =
           event.data.object as Stripe.Subscription;
+
+        if (subscription.metadata.serviceKind === "service_plan_v2") {
+          await syncServicePlanV2Subscription(subscription);
+          break;
+        }
 
         if (subscription.metadata.serviceKind === "managed") {
           await syncManagedSubscription(db, stripe, subscription);
@@ -3195,10 +3265,19 @@ export { submitCustomerReview, withdrawCustomerReview, listCustomerReviewsForMod
   submitCustomerFeedback, updateCustomerFeedbackStatus } from "./customerReviews";
 export { submitDemoRequest } from "./demoRequests";
 
-export { findManagedServiceCandidate, listManagedServiceCandidates, saveManagedServiceCoverage, attachAcceptedManagedQuoteReference, listManagedServiceAccounts, getManagedServiceAccount, updateManagedServiceWork, setManagedCompanyApplicable, completeManagedCompanyRequirement, updateManagedDqCheck, acceptManagedCustomRequirement, saveManagedServiceDeadline, deleteManagedComplianceHistoryRecord, removeManagedServiceOnCarrierDeletion,
+export { findManagedServiceCandidate, listManagedServiceCandidates, saveManagedServiceCoverage, attachAcceptedManagedQuoteReference, listManagedServiceAccounts, getManagedServiceAccount, updateManagedServiceWork, setManagedCompanyApplicable, completeManagedCompanyRequirement, updateManagedDqCheck, updateOwnerForm2290, updateOwnerAnnual2290, acceptManagedCustomRequirement, saveManagedServiceDeadline, deleteManagedComplianceHistoryRecord, removeManagedServiceOnCarrierDeletion,
   enrollApprovedManagedUnit, removeInactiveManagedUnit, signalManagedCarrierChange, signalManagedItemChange, signalManagedCoverageChange, signalManagedWorkChange } from "./managedService";
 export { submitManagedServiceRequest, listManagedServiceRequests, enterManagedIntakeUnits, updateManagedServiceRequestStatus } from "./managedServiceRequests";
 export { getManagedSupportAvailability } from "./managedRollout";
+export { activateFreeTracking } from "./freeTracking";
+export { getServicePlanV2, requestServicePlanV2, setCustomServicePlanPriceV2,
+  acceptServicePlanV2, withdrawServicePlanV2, declineServicePlanQuoteV2,
+  createServicePlanCheckoutV2, createServicePlanPortalV2, endServicePlanV2,
+  startServicePlanV2, initializeServicePlanV2UnitScope, reviewServicePlanV2Unit, enterServicePlanIntakeV2,
+  listServicePlansV2, createFreeSetupCheckoutV2,
+  listFreeSetupRequestsV2, completeFreeSetupWorkV2, addFreeSetupUnitV2,
+  reconcileServicePlanTierV2, reconcileServicePlanTierOnDriverChangeV2,
+  reconcileServicePlanTiersDailyV2 } from "./servicePlansV2";
 export { getManagedServiceQuote, prepareManagedSignupQuote, prepareManagedServiceQuote, acceptManagedServiceQuote, createManagedCheckoutSession,
-  withdrawManagedServiceQuote,
+  withdrawManagedServiceQuote, closeUnpaidManagedServiceQuote,
   scheduleManagedServiceEnd, endMyManagedSupport } from "./managedQuotes";

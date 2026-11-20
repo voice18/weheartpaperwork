@@ -156,3 +156,18 @@ test('full subscription end marks app billing canceled while managed coverage pa
   assert.equal(writes.find(row => row[0] === 'managedServiceCoverage')[2].status, 'paused');
   assert.equal(writes.find(row => row[0] === 'managedServiceRequests')[2].status, 'ended');
 });
+
+test('a canceled old app subscription cannot revoke a chosen Free account', async () => {
+  const writes = [];
+  const carrier = { exists: true, data: () => ({ billing: {
+    status: 'free', freeStartedAt: { seconds: 1 }, stripeSubscriptionId: null,
+  } }) };
+  const db = { collection: () => ({ doc: () => ({ get: async () => carrier }) }),
+    runTransaction: async fn => fn({ get: async () => carrier,
+      update: (...args) => writes.push(args) }) };
+  await syncSubscriptionToCarrier(db, subscription({
+    id: 'sub_old_app', status: 'canceled', customer: 'cus_old',
+    created: 1, metadata: { carrierId: 'free_carrier' },
+  }), 'free_carrier');
+  assert.deepEqual(writes, []);
+});

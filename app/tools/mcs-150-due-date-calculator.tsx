@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { usePublicCompact } from "../../hooks/usePublicCompact";
+import { servicePlansV2Enabled } from "../../lib/firebase";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -261,7 +262,7 @@ export default function Mcs150DueDateCalculatorPage() {
             </Link>
 
             <Text style={styles.priceNote}>
-              $2/month + $1 per active driver.
+              {servicePlansV2Enabled ? "The tracking app is free. Optional Assisted and Managed plans use driver-count tiers; trucks and trailers do not add a per-unit charge." : "$2/month + $1 per active driver."}
             </Text>
           </View>
         </View>

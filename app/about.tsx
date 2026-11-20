@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { usePublicCompact } from "../hooks/usePublicCompact";
+import { servicePlansV2Enabled } from "../lib/firebase";
 
 export default function AboutPage() {
   const compact = usePublicCompact();
@@ -52,7 +53,9 @@ export default function AboutPage() {
           <Text style={styles.eyebrow}>WHY I&apos;M STILL HERE</Text>
           <Text style={[styles.sectionTitle, compact && styles.sectionTitleCompact]}>Selling the trucks was the end of hauling, not the end of caring about this business.</Text>
           <Text style={styles.greenText}>I know what it costs to run one. I know what a $50 late fee feels like in February when you&apos;re waiting on a broker. I know what it&apos;s like to find out about a rule change after it already cost you something.</Text>
-          <Text style={styles.greenText}>That&apos;s why this is $2 a month plus $1 per driver. One truck costs three dollars. I&apos;d rather have a lot of small carriers than a few big ones, and I&apos;d rather you spend the money on tires.</Text>
+          <Text style={styles.greenText}>{servicePlansV2Enabled
+            ? "That is why the tracking app is free. If you want us to watch your deadlines or maintain verified dates with you, you can choose a paid plan. The number of active drivers sets that plan's price; trucks and trailers do not add a per-unit charge."
+            : "That's why this is $2 a month plus $1 per driver. One truck costs three dollars. I'd rather have a lot of small carriers than a few big ones, and I'd rather you spend the money on tires."}</Text>
         </View></View>
 
         <StorySection compact={compact} eyebrow="THE PART I ACTUALLY CARE ABOUT" title="FMCSA changes things constantly.">
@@ -66,11 +69,13 @@ export default function AboutPage() {
             <Text style={styles.darkEyebrow}>WHAT THIS IS NOT</Text>
 
             <Text style={[styles.darkTitle, compact && styles.darkTitleCompact]}>
-              I&apos;m not a compliance service.
+              {servicePlansV2Enabled ? "I won't file forms in your name." : "I'm not a compliance service."}
             </Text>
 
             <Text style={styles.darkText}>
-              I don&apos;t file your paperwork, and I&apos;m not going to sell you insurance or factoring on the side.
+              {servicePlansV2Enabled
+                ? "With Assisted Tracking, we watch the dates you enter and send instructions and follow-up. With Managed Support, we also maintain verified tracking dates in your shared dashboard. You complete and pay for filings, inspections, and outside orders."
+                : "I don't file your paperwork, and I'm not going to sell you insurance or factoring on the side."}
             </Text>
             <Text style={styles.darkText}>Most of these filings are free or under $50 direct. The companies charging a premium to click the buttons aren&apos;t solving your real problem. Your real problem is that nobody told you the deadline was coming.</Text>
             <Text style={styles.darkClose}>That&apos;s the part I fixed.</Text>

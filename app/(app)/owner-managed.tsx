@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { getIdTokenResult, onAuthStateChanged, signOut } from "firebase/auth";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import Head from "expo-router/head";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { auth, db, functions } from "../../lib/firebase";
+import { auth, db, functions, servicePlansV2Enabled } from "../../lib/firebase";
 import { MANAGED_PRICING } from "../../lib/managedPricing";
-import { formatDateInput, inputToIso, isoToInput } from "../../lib/dateUtils";
+import { formatDateInput, inputToIso, isoToInput, optionalInputToIso } from "../../lib/dateUtils";
+import { COMPANY_REQUIREMENT_ORDER, fmtDate } from "../../lib/requirements";
+import Form2290Editor from "../../components/dashboard/Form2290Editor";
+import { Form2290Truck } from "../../lib/form2290";
+import { Annual2290Record } from "../../lib/annual2290";
 import { rememberOwnerReturn } from "../../lib/ownerReturn";
 import { collection, onSnapshot } from "firebase/firestore";
 
@@ -22,18 +26,24 @@ type Summary = { carrierId: string; companyName: string; billingStatus: string |
   counts: Counts; itemCount: number; pendingCustomCount: number; highlights: Highlights };
 type Item = { key: string; area: string; label: string; dueDate: string | null; days: number | null;
   issue: string | null; status: string; note: string | null;
-  sourceVersion: string | null; sourceInputDate: string | null; dqChecks?: Record<string, boolean | string> };
+  sourceVersion: string | null; sourceInputDate: string | null; dqChecks?: Record<string, boolean | string>;
+  form2290Truck?: Form2290Truck; form2290Period?: string; annual2290?: Annual2290Record; annual2290Period?: string };
 type CompletionHistory = { itemKey: string; records: { id: string; completionDate: string | null;
   previousDueDate: string | null; nextDueDate: string | null; completedAtMillis: number }[] };
+type HistoryEvent = { id: string; type: string; itemKey: string | null; itemLabel: string | null;
+  note: string | null; reviewSummary?: string | null; previousInputDate?: string | null; inputDate?: string | null;
+  field?: string | null; previous?: string | boolean | null; value?: string | boolean | null;
+  createdAtMillis: number | null };
 type Detail = Omit<Summary, "itemCount" | "pendingCustomCount"> & {
+  setupOnly?: boolean;
   stagingDemo?: boolean;
-  coverage: Summary["coverage"] & { consentReference?: string };
+  coverage: Summary["coverage"] & { consentReference?: string; serviceLevel?: "assisted" | "managed"; servicePlanVersion?: number };
   items: Item[]; pendingCustom: { id: string; name: string; reason: string; kind?: "unit" | "removal";
     collectionId?: "drivers" | "vehicles"; unitType?: "driver" | "truck" | "trailer" }[];
   managedStripeSubscriptionId?: string | null;
   managedBillingStatus?: string | null;
   selfManagedUnitCounts?: { drivers: number; vehicles: number };
-  history: { id: string; type: string; itemKey: string | null; itemLabel: string | null; note: string | null; createdAtMillis: number | null }[];
+  history: HistoryEvent[];
   completionHistory: CompletionHistory[];
 };
 type ServiceRequest = { carrierId: string; companyName: string; accountEmail: string;
@@ -81,6 +91,33 @@ function urgency(item: Item): { label: string; rank: number; color: string } {
   if (item.days !== null && item.days <= 90)
     return { label: "31–90 DAYS", rank: 4, color: "#476E23" };
   return { label: "LATER", rank: 5, color: "#476E23" };
+}
+function customerOrder(a: Item, b: Item): number {
+  if (a.area === "company") {
+    const rank = (item: Item) => item.key.includes(":2290:")
+      ? COMPANY_REQUIREMENT_ORDER.indexOf("tax2290")
+      : item.key === "company:form2290Annual"
+        ? COMPANY_REQUIREMENT_ORDER.indexOf("tax2290")
+      : item.key.startsWith("company:")
+        ? COMPANY_REQUIREMENT_ORDER.indexOf(item.key.slice(8) as typeof COMPANY_REQUIREMENT_ORDER[number])
+        : COMPANY_REQUIREMENT_ORDER.length;
+    const first = rank(a); const second = rank(b);
+    return first - second || (first === COMPANY_REQUIREMENT_ORDER.length
+      ? a.label.localeCompare(b.label) : 0);
+  }
+  const firstId = a.key.split(":")[1] || "";
+  const secondId = b.key.split(":")[1] || "";
+  if (a.area === "fleet") {
+    const firstKind = a.label.startsWith("Truck ") ? 0 : 1;
+    const secondKind = b.label.startsWith("Truck ") ? 0 : 1;
+    if (firstKind !== secondKind) return firstKind - secondKind;
+  }
+  const idOrder = firstId < secondId ? -1 : firstId > secondId ? 1 : 0;
+  if (idOrder) return idOrder;
+  const fields = a.area === "drivers"
+    ? ["cdl", "medical", "mvr", "clearinghouse", "dq"]
+    : ["registration", "inspection"];
+  return fields.indexOf(a.key.split(":")[2]) - fields.indexOf(b.key.split(":")[2]);
 }
 function queueHighlights(items: Item[], pendingCustom: Detail["pendingCustom"]): Highlights {
   const first = (match: (item: Item) => boolean): Highlight | null => {
@@ -139,7 +176,8 @@ function guideUrl(key: string): string | null {
     || (key.endsWith(":clearinghouse") ? "run-annual-clearinghouse-query" : null)
     || (key.endsWith(":medical") ? "renew-dot-medical-certification" : null)
     || (key.endsWith(":dq") ? "build-driver-qualification-file" : null)
-    || (key.endsWith(":inspection") ? "complete-annual-dot-inspection" : null);
+    || (key.endsWith(":inspection") ? "complete-annual-dot-inspection" : null)
+    || (key.includes(":2290:") ? "file-form-2290" : null);
   return slug ? "https://weheartpaperwork.com/how-to/" + slug : null;
 }
 function errorText(error: unknown): string {
@@ -167,11 +205,12 @@ function ContactDetails({ contact }: { contact: Contact }) {
 }
 
 function editableDate(item: Item): boolean {
+  if (item.key.includes(":2290:")) return false;
   if (item.key.startsWith("driver:")) return !item.key.endsWith(":dq");
   if (item.key.startsWith("fleet:") || item.key.startsWith("custom:")) return true;
   return ["company:mcs150", "company:irp", "company:insurance", "company:drug", "company:fmcsa-portal"].includes(item.key);
 }
-const OWNER_COMPLETION_IDS = ["tax2290", "ucr", "ifta", "ifta-quarterly", "boc3"];
+const OWNER_COMPLETION_IDS = ["ucr", "ifta", "ifta-quarterly", "boc3"];
 const DQ_CHECKS: { field: string; label: string; status?: boolean }[] = [
   { field: "employmentApplicationOnFile", label: "Employment application" },
   { field: "initialMvrOnFile", label: "Initial 3-year MVR(s)" },
@@ -182,6 +221,18 @@ const DQ_CHECKS: { field: string; label: string; status?: boolean }[] = [
   { field: "speStatus", label: "SPE or medical variance", status: true },
   { field: "lcvStatus", label: "LCV qualification", status: true },
 ];
+function recordUpdateText(row: HistoryEvent): string {
+  if (row.type === "date_updated" || row.type === "setup_date_entered")
+    return `Verified date: ${fmtDate(row.previousInputDate || null)} → ${fmtDate(row.inputDate || null)}`;
+  if (row.type === "dq_check_updated" || row.type === "setup_dq_check_updated") {
+    const field = DQ_CHECKS.find(check => check.field === row.field)?.label || row.field || "DQ check";
+    const status = (value: HistoryEvent["value"]) => value === true ? "On file"
+      : value === false || value === "missing" ? "Missing"
+      : String(value || "Unknown").replaceAll("_", " ");
+    return `${field}: ${status(row.previous)} → ${status(row.value)}`;
+  }
+  return row.type.replaceAll("_", " ");
+}
 function dateInputLabel(item: Item): string {
   if (item.key.endsWith(":mvr")) return "Date of last MVR review";
   if (item.key.endsWith(":clearinghouse")) return "Date of last Clearinghouse query";
@@ -190,6 +241,8 @@ function dateInputLabel(item: Item): string {
 }
 export default function OwnerManaged() {
   const router = useRouter();
+  const { carrierId: linkedCarrierId, setupOnly: linkedSetupOnly } = useLocalSearchParams<{ carrierId?: string; setupOnly?: string }>();
+  const openedLink = useRef<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const detailPosition = useRef(0);
   const focusDetail = useRef(false);
@@ -198,10 +251,12 @@ export default function OwnerManaged() {
   const [showDirectory, setShowDirectory] = useState(false);
   const [accounts, setAccounts] = useState<Summary[]>([]);
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [showEarlierRequests, setShowEarlierRequests] = useState(false);
   const [requestLoading, setRequestLoading] = useState(false);
   const [requestError, setRequestError] = useState("");
   const [ownerAccess, setOwnerAccess] = useState<"checking" | "allowed" | "denied" | "error">("checking");
   const [requestNotes, setRequestNotes] = useState<Record<string, string>>({});
+  const [requestFeedback, setRequestFeedback] = useState<Record<string, string>>({});
   const [quoteScopes, setQuoteScopes] = useState<Record<string, string>>({});
   const [quoteDqFiles, setQuoteDqFiles] = useState<Record<string, string>>({});
   const [quoteFeedback, setQuoteFeedback] = useState<Record<string, string>>({});
@@ -229,6 +284,10 @@ export default function OwnerManaged() {
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
   const [busyItem, setBusyItem] = useState<string | null>(null);
   const [pendingHistoryDelete, setPendingHistoryDelete] = useState<string | null>(null);
+  const [setupUnitType, setSetupUnitType] = useState<"driver" | "truck" | "trailer">("driver");
+  const [setupUnit, setSetupUnit] = useState<Record<string, string>>({});
+  const [setupUnitNote, setSetupUnitNote] = useState("");
+  const [setupUnitMessage, setSetupUnitMessage] = useState("");
   useEffect(() => {
     let generation = 0;
     return onAuthStateChanged(auth, user => {
@@ -240,6 +299,7 @@ export default function OwnerManaged() {
       setDetail(null);
       setCandidate(null);
       detailId.current = null;
+      openedLink.current = null;
       if (!user) { setOwnerAccess("denied"); return; }
       void getIdTokenResult(user, true).then(token => {
         if (current === generation) setOwnerAccess(token.claims.ownerAdmin === true ? "allowed" : "denied");
@@ -276,7 +336,7 @@ export default function OwnerManaged() {
     } catch (error) {
       setRequests([]);
       setRequestError(errorText(error) === "internal"
-        ? "The request service could not load. Try Refresh; if it continues, check the staging function logs."
+        ? "The request service could not load. Try Refresh; if it continues, check the function logs."
         : errorText(error));
     } finally { setRequestLoading(false); }
   }, []);
@@ -287,7 +347,8 @@ export default function OwnerManaged() {
   const open = async (carrierId: string, setup = false) => {
     setWorking(true);
     try {
-      const result = await call<Detail>("getManagedServiceAccount", { carrierId });
+      const result = await call<Detail>("getManagedServiceAccount", { carrierId,
+        setupOnly: linkedSetupOnly === "1" && carrierId === linkedCarrierId });
       const sameCompany = detailId.current === result.carrierId;
       detailId.current = result.carrierId;
       setDetail(result);
@@ -305,10 +366,17 @@ export default function OwnerManaged() {
       setEffectiveDate(result.coverage.effectiveDate || currentDate);
       setConsentReference(result.coverage.consentReference || "");
       setMessage("");
-      focusDetail.current = true;
+      // Reloading the current company's records must not move the owner away
+      // from the item they were editing. Only a newly opened company gets focus.
+      focusDetail.current = !sameCompany;
     } catch (error) { setMessage(errorText(error)); }
     finally { setWorking(false); }
   };
+  useEffect(() => {
+    if (ownerAccess !== "allowed" || !linkedCarrierId || openedLink.current === linkedCarrierId) return;
+    openedLink.current = linkedCarrierId;
+    void open(linkedCarrierId);
+  }, [ownerAccess, linkedCarrierId]);
   const enrollUnit = async (row: Detail["pendingCustom"][number]) => {
     if (!detail || !row.collectionId) return;
     const key = row.collectionId + ":" + row.id;
@@ -342,6 +410,21 @@ export default function OwnerManaged() {
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusyItem(null); }
   };
+  const reviewV2Unit = async (row: Detail["pendingCustom"][number], action: "enroll" | "remove") => {
+    if (!detail || !row.collectionId) return;
+    const carrierId = detail.carrierId;
+    const key = row.collectionId + ":" + row.id;
+    setBusyItem(key);
+    try {
+      await call("reviewServicePlanV2Unit", { carrierId,
+        collectionId: row.collectionId, unitId: row.id, action });
+      await open(carrierId);
+      setMessage(action === "enroll"
+        ? `${row.name} is now included in the selected support. No per-unit charge was added; the driver tier is checked separately.`
+        : `${row.name} is no longer in the active support list. No per-unit billing change was needed.`);
+    } catch (error) { setMessage(errorText(error)); }
+    finally { setBusyItem(null); }
+  };
   useEffect(() => {
     if (ownerAccess !== "allowed") return;
     let started = false;
@@ -351,7 +434,8 @@ export default function OwnerManaged() {
       const ids = [...new Set(snapshot.docChanges().map(change => change.doc.id))];
       void Promise.all(ids.map(async carrierId => {
         try {
-          const result = await call<Detail>("getManagedServiceAccount", { carrierId });
+          const result = await call<Detail>("getManagedServiceAccount", { carrierId,
+            setupOnly: linkedSetupOnly === "1" && carrierId === linkedCarrierId });
           if (stopped) return;
           const row: Summary = { carrierId, companyName: result.companyName,
             billingStatus: result.billingStatus, contact: result.contact, coverage: result.coverage,
@@ -374,7 +458,7 @@ export default function OwnerManaged() {
       }));
     }, error => { setMessage(errorText(error)); void refresh(); });
     return () => { stopped = true; unsubscribe(); };
-  }, [ownerAccess, refresh]);
+  }, [ownerAccess, refresh, linkedCarrierId, linkedSetupOnly]);
   const selectCompany = async (company: Candidate) => {
     const selected = company.contact ? company
       : await call<Candidate>("findManagedServiceCandidate", { carrierId: company.carrierId });
@@ -411,15 +495,38 @@ export default function OwnerManaged() {
   };
   const recordRequest = async (row: ServiceRequest, status: "contacted" | "closed") => {
     const note = (requestNotes[row.carrierId] || "").trim();
-    if (note.length < 3) { setMessage("Add a note about this request before changing its status."); return; }
+    if (note.length < 3) {
+      setRequestFeedback(previous => ({ ...previous, [row.carrierId]:
+        status === "closed" ? "Write why this request is being closed, then press the button again." : "Write what you discussed, then log the follow-up." }));
+      return;
+    }
+    setRequestFeedback(previous => ({ ...previous, [row.carrierId]: "Saving this request…" }));
     setWorking(true);
     try {
       await call("updateManagedServiceRequestStatus", { carrierId: row.carrierId, status, note });
       setRequestNotes(previous => ({ ...previous, [row.carrierId]: "" }));
       await loadRequests();
-      setMessage(status === "contacted" ? "Contact logged. No email was sent by this button."
-        : row.status === "change_requested" ? "Change request closed. Existing coverage and billing remain in place."
-        : "Request closed without a quote.");
+      const result = status === "contacted" ? "Follow-up saved. This button did not send a message."
+        : row.status === "change_requested" ? "Request closed. Existing coverage and billing were not changed."
+        : "Request closed without a quote or payment.";
+      setRequestFeedback(previous => ({ ...previous, [row.carrierId]: result }));
+      if (status === "closed") {
+        setMessage(`${row.companyName}: ${result}`);
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+      }
+    } catch (error) { setRequestFeedback(previous => ({ ...previous, [row.carrierId]: errorText(error) })); }
+    finally { setWorking(false); }
+  };
+  const closeUnpaidQuote = async (row: ServiceRequest) => {
+    const note = (requestNotes[row.carrierId] || "").trim();
+    if (note.length < 3) { setMessage("Add a short reason before closing this unpaid quote."); return; }
+    if (!window.confirm(`Close ${row.companyName}'s unpaid quote? Any open checkout for this quote will expire. No payment or coverage will start.`)) return;
+    setWorking(true);
+    try {
+      await call("closeUnpaidManagedServiceQuote", { carrierId: row.carrierId, note });
+      setRequestNotes(previous => ({ ...previous, [row.carrierId]: "" }));
+      await loadRequests();
+      setMessage(`${row.companyName}'s unpaid quote was closed. Its checkout can no longer be used.`);
     } catch (error) { setMessage(errorText(error)); }
     finally { setWorking(false); }
   };
@@ -523,7 +630,8 @@ export default function OwnerManaged() {
     setBusyItem(item.key);
     try {
       const outcome = await call<{ saved: boolean }>("saveManagedServiceDeadline", { carrierId: detail.carrierId,
-        itemKey: item.key, inputDate, note, sourceVersion: item.sourceVersion });
+        itemKey: item.key, inputDate, note, sourceVersion: item.sourceVersion,
+        setupOnly: detail.setupOnly === true });
       setItemNotes(previous => ({ ...previous, [item.key]: "" }));
       await open(detail.carrierId);
       setExpandedItems(previous => ({ ...previous, [item.key]: true }));
@@ -537,10 +645,41 @@ export default function OwnerManaged() {
       setItemFeedback(previous => ({ ...previous, [item.key]: errorText(error) }));
     } finally { setBusyItem(null); }
   };
+  const addSetupUnit = async () => {
+    if (!detail?.setupOnly || busyItem) return;
+    if (setupUnitNote.trim().length < 8) {
+      setSetupUnitMessage("Record where you verified this driver's or vehicle's details (at least 8 characters).");
+      return;
+    }
+    const dateFields = setupUnitType === "driver"
+      ? ["cdlExpiration", "medicalExpiration"] : ["registrationExpiration", "inspectionExpiration"];
+    if (dateFields.some(field => optionalInputToIso(setupUnit[field] || "") === null)) {
+      setSetupUnitMessage("Enter a real date in MM-DD-YYYY format, or leave an unknown date blank.");
+      return;
+    }
+    const dateValue = (field: string) => optionalInputToIso(setupUnit[field] || "") || "";
+    const intake = setupUnitType === "driver"
+      ? { drivers: [{ name: setupUnit.name || "", cdlNumber: setupUnit.cdlNumber || "",
+          cdlClass: setupUnit.cdlClass || "", cdlState: setupUnit.cdlState || "",
+          cdlExpiration: dateValue("cdlExpiration"), medicalExpiration: dateValue("medicalExpiration") }], vehicles: [] }
+      : { drivers: [], vehicles: [{ type: setupUnitType, unitNumber: setupUnit.unitNumber || "",
+          vin: setupUnit.vin || "", registrationExpiration: dateValue("registrationExpiration"),
+          inspectionExpiration: dateValue("inspectionExpiration") }] };
+    setBusyItem("setup-unit"); setSetupUnitMessage("Saving verified unit…");
+    try {
+      const result = await call<{ message: string }>("addFreeSetupUnitV2", {
+        carrierId: detail.carrierId, intake, verificationNote: setupUnitNote.trim() });
+      const carrierId = detail.carrierId;
+      setSetupUnit({}); setSetupUnitNote("");
+      await open(carrierId);
+      setSetupUnitMessage(result.message);
+    } catch (error) { setSetupUnitMessage(errorText(error)); }
+    finally { setBusyItem(null); }
+  };
   const completeCompany = async (item: Item) => {
     if (!detail || busyItem) return;
     const note = (itemNotes[item.key] || "").trim();
-    const completionDate = inputToIso((completionDates[item.key] || isoToInput(currentDate)).trim());
+    const completionDate = inputToIso((completionDates[item.key] ?? isoToInput(currentDate)).trim());
     if (note.length < 8 || !completionDate) {
       setItemFeedback(previous => ({ ...previous, [item.key]: "Enter the completion date and a note of at least 8 characters naming the confirming document or source." }));
       return;
@@ -549,7 +688,8 @@ export default function OwnerManaged() {
       setBusyItem(item.key);
       try {
         await call("completeManagedCompanyRequirement", { carrierId: detail.carrierId,
-          requirementId: item.key.slice(8), completionDate, note, sourceVersion: item.sourceVersion });
+          requirementId: item.key.slice(8), completionDate, note, sourceVersion: item.sourceVersion,
+          setupOnly: detail.setupOnly === true });
         setItemNotes(previous => ({ ...previous, [item.key]: "" }));
         setCompletionDates(previous => ({ ...previous, [item.key]: "" }));
         await open(detail.carrierId);
@@ -566,7 +706,8 @@ export default function OwnerManaged() {
       setBusyItem(item.key);
       try {
         await call("setManagedCompanyApplicable", { carrierId: detail.carrierId,
-          requirementId: item.key.slice(8), applicable, sourceVersion: item.sourceVersion });
+          requirementId: item.key.slice(8), applicable, sourceVersion: item.sourceVersion,
+          setupOnly: detail.setupOnly === true });
         await open(detail.carrierId);
         setExpandedItems(previous => ({ ...previous, [item.key]: true }));
         setItemFeedback(previous => ({ ...previous, [item.key]: applicable
@@ -579,12 +720,15 @@ export default function OwnerManaged() {
   };
   const updateDq = async (item: Item, field: string, value: boolean | string) => {
     if (!detail || busyItem) return;
+    if (item.dqChecks?.[field] === value) return;
     const note = (itemNotes[item.key] || "").trim();
     if (note.length < 8) { setItemFeedback(previous => ({ ...previous, [item.key]: "Note the document or source used to verify this DQ check (at least 8 characters)." })); return; }
     setBusyItem(item.key);
     try {
       await call("updateManagedDqCheck", { carrierId: detail.carrierId,
-        driverId: item.key.split(":")[1], field, value, note, sourceVersion: item.sourceVersion });
+        driverId: item.key.split(":")[1], field, value, note, sourceVersion: item.sourceVersion,
+        setupOnly: detail.setupOnly === true });
+      setItemNotes(previous => ({ ...previous, [item.key]: "" }));
       await open(detail.carrierId);
       setExpandedItems(previous => ({ ...previous, [item.key]: true }));
       setItemFeedback(previous => ({ ...previous, [item.key]: "DQ check updated on the customer's driver file. The file shows complete when all eight checks are confirmed." }));
@@ -661,7 +805,7 @@ export default function OwnerManaged() {
   if (ownerAccess !== "allowed") return <ScrollView style={styles.page} contentContainerStyle={styles.content}>
     <Pressable onPress={() => router.replace("/(app)/settings")}><Text style={styles.back}>‹ Back to Settings</Text></Pressable>
     <Text style={styles.eyebrow}>OWNER TOOLS</Text>
-    <Text style={styles.title}>Managed tracking</Text>
+    <Text style={styles.title}>{servicePlansV2Enabled ? "Service work queue" : "Managed tracking"}</Text>
     <View style={styles.card}><Text style={styles.help}>{ownerAccess === "checking"
       ? "Checking owner access…"
       : ownerAccess === "error" ? "We could not verify owner access. Return to Settings and try again."
@@ -681,15 +825,22 @@ export default function OwnerManaged() {
     <Pressable onPress={() => void signOut(auth).then(() => router.replace("/(auth)/login?returnTo=%2Fowner-managed" as any))
       .catch(error => setMessage(errorText(error)))}><Text style={styles.back}>Sign out of owner tools</Text></Pressable>
     <Text style={styles.eyebrow}>OWNER TOOLS</Text>
-    <Text style={styles.title}>Managed tracking</Text>
+    <Text style={styles.title}>{servicePlansV2Enabled ? "Service work queue" : "Managed tracking"}</Text>
     <Text style={styles.small}>Signed in as {auth.currentUser?.email || "owner account"}</Text>
-    <Text style={styles.help}>A private work queue across the companies you support. Preparing a quote makes its price and scope visible to the customer. Production also emails the quote; staging does not. Payment goes through Stripe after the customer accepts.</Text>
-    <View style={styles.warning}><Text style={styles.warningText}>Start coverage only after the request shows “paid awaiting start.” App access and managed support have distinct charges and controls. Staging checkout requires Stripe test mode.</Text></View>
+    <Text style={styles.help}>A private work queue across the companies you support. New Assisted and Managed quotes and setup are in the plan list; this page also shows deadline work and earlier managed requests.</Text>
+    {servicePlansV2Enabled && <Button label="Open Assisted and Managed plan requests" subtle
+      onPress={() => router.push("/(app)/owner-service-plans" as any)} />}
+    <View style={styles.warning}><Text style={styles.warningText}>Start coverage only after payment is confirmed. Staging checkout requires Stripe test mode.</Text></View>
     {!!message && <View style={styles.message}><Text style={styles.messageText}>{message}</Text></View>}
     <View style={styles.card}>
-      <View style={styles.row}><Text style={styles.section}>Customer requests</Text>
-        <Button label="Refresh" subtle onPress={() => void loadRequests()} disabled={working || requestLoading} /></View>
-      <Text style={styles.help}>New customers can choose managed support during signup; existing customers can request it later. Review the paid status, selected areas, and quoted units before starting coverage.</Text>
+      <View style={styles.row}><Text style={styles.section}>{servicePlansV2Enabled ? `Earlier managed requests (${requests.length})` : "Customer requests"}</Text>
+        {servicePlansV2Enabled && <Button label={showEarlierRequests ? "Hide older requests" : "Review older requests"}
+          subtle onPress={() => setShowEarlierRequests(value => !value)} />}
+        {(!servicePlansV2Enabled || showEarlierRequests) && <Button label="Refresh" subtle onPress={() => void loadRequests()} disabled={working || requestLoading} />}</View>
+      <Text style={styles.help}>{servicePlansV2Enabled
+        ? "Older plan requests are kept separate from the new Free, Assisted, and Managed plans. Open this list only when you need to resolve an earlier request."
+        : "Review the paid status, selected areas, and quoted units before starting coverage."}</Text>
+      {(!servicePlansV2Enabled || showEarlierRequests) && <>
       {requestLoading && <ActivityIndicator color="#27500A" />}
       {!!requestError && <Text style={styles.warningText}>{requestError}</Text>}
       {!requestLoading && !requestError && requests.length === 0 && <Text style={styles.help}>No requests are waiting for review.</Text>}
@@ -699,6 +850,15 @@ export default function OwnerManaged() {
           ? "App access and managed billing ending at paid period end"
           : REQUEST_STAGE[row.status] || row.status.replaceAll("_", " ")} · Requested: {(["company", "drivers", "fleet"] as (keyof Areas)[])
           .filter(key => row.areas[key]).map(key => AREA_LABEL[key]).join(", ") || "End managed support"}</Text>
+        <Text style={styles.small}>Next step: {{
+          requested: "Prepare the exact quote, or decline this request with a reason.",
+          contacted: "Prepare the exact quote, or decline this request with a reason.",
+          quoted: "The customer can review and accept this quote. Replace it if needed, or close it before payment.",
+          accepted: "The customer accepted the quote. Wait for checkout, or close the unpaid quote and expire its checkout.",
+          paid_awaiting_start: "Review the paid units and finish company setup before starting coverage.",
+          change_requested: "Review the requested change with the customer. Existing coverage stays in place until a new agreement and billing change are ready; close this request if it will not proceed.",
+          end_requested: "Review the current coverage, then schedule the end of managed billing.",
+        }[row.status] || "Review this request."}</Text>
         <ContactDetails contact={{ accountEmail: row.accountEmail,
           preferredEmail: row.preferredEmail, preferredPhone: row.preferredPhone,
           accountPhone: row.accountPhone, textPermission: row.textPermission }} />
@@ -763,13 +923,22 @@ export default function OwnerManaged() {
         </View>}
         {row.status === "change_requested" && <View style={styles.contactBox}>
           <Text style={styles.small}>Existing managed coverage and billing remain active. Contact the customer to confirm the requested scope. This preview cannot revise an active managed subscription or activate a changed scope. Do not promise a new price or coverage until the billing change is ready.</Text>
+          <Text style={styles.small}>Required: record why you are keeping the current coverage or what follow-up you made.</Text>
           <TextInput style={styles.input} value={requestNotes[row.carrierId] || ""}
             onChangeText={value => setRequestNotes(previous => ({ ...previous, [row.carrierId]: value }))}
             placeholder="Note your follow-up or why the change will not proceed" multiline />
           <View style={styles.row}>
             <Button label="Log customer follow-up" subtle onPress={() => void recordRequest(row, "contacted")} disabled={working} />
-            <Button label="Close without changing coverage" subtle onPress={() => void recordRequest(row, "closed")} disabled={working} />
+            <Button label="Keep current coverage and close request" subtle onPress={() => void recordRequest(row, "closed")} disabled={working} />
           </View>
+          {!!requestFeedback[row.carrierId] && <Text style={styles.small} accessibilityRole="alert">{requestFeedback[row.carrierId]}</Text>}
+        </View>}
+        {["quoted", "accepted"].includes(row.status) && <View style={styles.contactBox}>
+          <TextInput style={styles.input} value={requestNotes[row.carrierId] || ""}
+            onChangeText={value => setRequestNotes(previous => ({ ...previous, [row.carrierId]: value }))}
+            placeholder="Reason for closing this unpaid quote" multiline />
+          <Button label="Close unpaid quote and expire checkout" subtle
+            onPress={() => void closeUnpaidQuote(row)} disabled={working} />
         </View>}
         {row.status === "paid_awaiting_start" && <Button label="Finish paid company setup" subtle onPress={() => void chooseRequest(row)} disabled={working} />}
         {row.status === "end_requested" && <Button label="Review current coverage" subtle onPress={() => void chooseRequest(row)} disabled={working} />}
@@ -781,11 +950,12 @@ export default function OwnerManaged() {
         <View style={styles.row}>
           <Button label="Log customer contacted" subtle onPress={() => void recordRequest(row, "contacted")} disabled={working} />
           <Button label="Decline and close request" subtle onPress={() => void recordRequest(row, "closed")} disabled={working} />
-        </View></>}
+        </View>{!!requestFeedback[row.carrierId] && <Text style={styles.small} accessibilityRole="alert">{requestFeedback[row.carrierId]}</Text>}</>}
       </View>)}
+      </>}
     </View>
     <View style={styles.card}>
-      <View style={styles.row}><Text style={styles.section}>Managed company queue</Text>
+      <View style={styles.row}><Text style={styles.section}>{servicePlansV2Enabled ? "Company work queue" : "Managed company queue"}</Text>
         <Button label="Refresh" subtle onPress={() => void refresh()} disabled={loading} /></View>
       <Text style={styles.help}>Choose a work list, then open one company at a time. Its work appears below the queue. The 30-day and 31–90-day lists do not overlap. Items needing information or waiting on a customer can also appear in a deadline list.</Text>
       {loading ? <ActivityIndicator color="#27500A" /> :
@@ -805,7 +975,7 @@ export default function OwnerManaged() {
         <Text style={styles.small}>{row.coverage.status.toUpperCase()} · {queueCount(row, queueFilter)} {queueFilter === "all" ? "tracked items" : "items in this list"}</Text>
         {row.highlights?.[queueFilter] && <Text style={styles.queueHighlight}>
           {row.highlights[queueFilter]!.label}
-          {row.highlights[queueFilter]!.dueDate ? " · Due " + row.highlights[queueFilter]!.dueDate
+          {row.highlights[queueFilter]!.dueDate ? " · Due " + fmtDate(row.highlights[queueFilter]!.dueDate)
             : row.highlights[queueFilter]!.issue ? " · " + row.highlights[queueFilter]!.issue : ""}
         </Text>}
         <Text style={styles.small}>Items: {row.counts.overdue} overdue · {row.counts.due30} next 30 days · {Math.max(0, row.counts.due90 - row.counts.due30)} days 31–90 · {row.counts.needsInfo} need information · {row.counts.waiting} waiting</Text>
@@ -822,38 +992,78 @@ export default function OwnerManaged() {
         scrollRef.current?.scrollTo({ y: Math.max(0, detailPosition.current - 12), animated: true });
       }
     }}>
-      <View style={styles.row}><Text style={styles.section}>{detail.companyName} · managed work</Text>
+      <View style={styles.row}><Text style={styles.section}>{detail.companyName} · {detail.setupOnly ? "one-time setup only" : detail.coverage.serviceLevel === "assisted" ? "Assisted tracking work" : "Managed work"}</Text>
         <Button label="Close company" subtle onPress={() => { detailId.current = null; setDetail(null); setShowSetup(false); }} />
       </View>
-      <Text style={styles.help}>Showing all active managed requirements for {detail.companyName}. The work-list choice above only selects which companies to open. Choose Next company or close this company to return to that list.</Text>
+      {detail.setupOnly ? <>
+        <Text style={styles.help}>ONE-TIME $99 SETUP · Review Company, Driver, and Fleet. Enter starting dates only after verifying the source with the customer. Changes save directly to their free dashboard. This job does not include ongoing deadline monitoring, personal alerts, filing follow-up, or separately priced DQ-file preparation.</Text>
+        <Button label="Return to setup list to finish this job" subtle
+          onPress={() => router.push("/(app)/owner-service-plans" as any)} />
+      </> : <Text style={styles.help}>Showing all active {detail.coverage.serviceLevel === "assisted" ? "Assisted Tracking" : "Managed Support"} requirements for {detail.companyName}. The work-list choice above only selects which companies to open. Choose Next company or close this company to return to that list.</Text>}
+      {detail.coverage.servicePlanVersion === 2 && <Text style={styles.help}>Tiered plan: active driver count sets the monthly price. Trucks and trailers are included without per-unit charges. Review newly added units before taking responsibility for their deadlines.</Text>}
       <ContactDetails contact={detail.contact} />
+      {detail.setupOnly && <View style={styles.item}>
+        <Text style={styles.accountTitle}>Add a starting driver, truck, or trailer</Text>
+        <Text style={styles.help}>If the customer's existing records are listed below, update those instead. New units save to the customer's free dashboard. No monthly plan or charge is created.</Text>
+        <View style={styles.row}>{(["driver", "truck", "trailer"] as const).map(kind =>
+          <Button key={kind} label={kind === setupUnitType ? `✓ ${kind}` : kind}
+            subtle onPress={() => { setSetupUnitType(kind); setSetupUnit({}); setSetupUnitMessage(""); }} />)}</View>
+        {(setupUnitType === "driver" ? [
+          ["name", "Driver name"], ["cdlNumber", "CDL number"], ["cdlClass", "CDL class (A, B, or C)"],
+          ["cdlState", "Issuing state (2 letters)"], ["cdlExpiration", "CDL expiration (MM-DD-YYYY, optional)"],
+          ["medicalExpiration", "Medical expiration (MM-DD-YYYY, optional)"],
+        ] : [
+          ["unitNumber", "Unit number"], ["vin", "VIN or serial number"],
+          ["registrationExpiration", "Registration expiration (MM-DD-YYYY, optional)"],
+          ["inspectionExpiration", "Inspection expiration (MM-DD-YYYY, optional)"],
+        ]).map(([field, label]) => <View key={field}>
+          <Text style={styles.label}>{label}</Text>
+          <TextInput style={styles.input} value={setupUnit[field] || ""}
+            placeholder={field.toLowerCase().includes("expiration") ? "MM-DD-YYYY" : label}
+            keyboardType={field.toLowerCase().includes("expiration") ? "number-pad" : "default"}
+            onChangeText={value => setSetupUnit(previous => ({ ...previous,
+              [field]: field.toLowerCase().includes("expiration") ? formatDateInput(value) : value }))} />
+        </View>)}
+        <Text style={styles.label}>Where did you verify these details?</Text>
+        <TextInput style={styles.input} value={setupUnitNote} onChangeText={setSetupUnitNote}
+          placeholder="Customer document, call, or other source" multiline />
+        <Button label="Save verified unit to free dashboard" onPress={() => void addSetupUnit()} disabled={!!busyItem} />
+        {!!setupUnitMessage && <Text style={styles.help} accessibilityRole="alert">{setupUnitMessage}</Text>}
+      </View>}
       <View style={styles.overview}>
         <Text style={styles.accountTitle}>At a glance · {detail.items.length} tracked requirements</Text>
         <Text style={styles.small}>{detail.counts.overdue} overdue · {detail.counts.due30} due in 30 days · {Math.max(0, detail.counts.due90 - detail.counts.due30)} due in 31–90 days · {detail.counts.needsInfo} need information · {detail.counts.waiting} waiting on customer</Text>
         <Text style={styles.small}>A requirement can appear in more than one count, such as overdue and waiting.</Text>
       </View>
-      {selectedQueueIndex >= 0 && <View style={styles.row}>
+      {!detail.setupOnly && selectedQueueIndex >= 0 && <View style={styles.row}>
         <Text style={styles.small}>Company {selectedQueueIndex + 1} of {queueAccounts.length} in {QUEUE_FILTERS.find(row => row.key === queueFilter)?.label}</Text>
         {selectedQueueIndex > 0 && <Button label="Previous company" subtle
           onPress={() => void open(queueAccounts[selectedQueueIndex - 1].carrierId)} disabled={working} />}
         {selectedQueueIndex + 1 < queueAccounts.length && <Button label="Next company ›" subtle
           onPress={() => void open(queueAccounts[selectedQueueIndex + 1].carrierId)} disabled={working} />}
       </View>}
-      {selectedQueueIndex < 0 && queueAccounts.length > 0 && <View style={styles.row}>
+      {!detail.setupOnly && selectedQueueIndex < 0 && queueAccounts.length > 0 && <View style={styles.row}>
         <Text style={styles.help}>This company has no work left in {QUEUE_FILTERS.find(row => row.key === queueFilter)?.label}. Continue with another company in this list.</Text>
         <Button label="Open next listed company ›" subtle onPress={() => void open(queueAccounts[0].carrierId)} disabled={working} />
       </View>}
-      <Text style={styles.help}>Open a public guide, send your message outside this app, then log what you did here. These buttons do not send email. Verified date and Company completion changes here update the customer's dashboard. Customers confirm other completed reviews and inspections in their app.</Text>
+      {!detail.setupOnly && <Text style={styles.help}>{detail.coverage.serviceLevel === "assisted"
+        ? "Review every deadline here, send instructions outside this app, and log your contact. These buttons do not send email. The customer maintains dates and completion records in their dashboard."
+        : "Open a public guide, send your message outside this app, then log what you did here. These buttons do not send email. Verified date and Company completion changes here update the customer's dashboard. Customers confirm other completed reviews and inspections in their app."}</Text>}
       {!!(detail.selfManagedUnitCounts?.drivers || detail.selfManagedUnitCounts?.vehicles) &&
         <Text style={styles.help}>Outside managed coverage: {detail.selfManagedUnitCounts?.drivers || 0} self-managed drivers and {detail.selfManagedUnitCounts?.vehicles || 0} self-managed trucks/trailers. If the customer wants an area they did not select, prepare a separate scope and billing change before managing its units.</Text>}
-      {detail.pendingCustom.length > 0 && <>
+      {!detail.setupOnly && detail.pendingCustom.length > 0 && <>
         <Text style={styles.subheading}>Unit changes and custom items awaiting review</Text>
         {detail.managedStripeSubscriptionId && <Text selectable style={styles.small}>Managed Stripe subscription: {detail.managedStripeSubscriptionId}</Text>}
         {detail.pendingCustom.map(row => <View key={row.id} style={styles.item}>
           <Text style={styles.accountTitle}>{row.name}</Text><Text style={styles.small}>{row.reason}</Text>
-          {row.kind === "unit" && row.collectionId && !detail.managedStripeSubscriptionId &&
+          {row.kind === "unit" && row.collectionId && detail.coverage.servicePlanVersion !== 2 && !detail.managedStripeSubscriptionId &&
             <Text style={styles.small}>No paid managed subscription is linked to this company. You can review the new unit here, but it cannot be enrolled in managed coverage yet.</Text>}
-          {row.kind === "unit" && row.collectionId && detail.managedStripeSubscriptionId && <>
+          {row.kind === "unit" && row.collectionId && detail.coverage.servicePlanVersion === 2 && <>
+            <Text style={styles.small}>Review this active unit and its dates, then include it in the selected support. Trucks and trailers have no added charge. Driver count sets the next monthly tier; check the plan's tier review separately.</Text>
+            <Button label="Include reviewed unit in support" subtle
+              onPress={() => void reviewV2Unit(row, "enroll")} disabled={!!busyItem} />
+          </>}
+          {row.kind === "unit" && row.collectionId && detail.coverage.servicePlanVersion !== 2 && detail.managedStripeSubscriptionId && <>
             <Text style={styles.small}>Added managed price: ${row.unitType === "driver" ? MANAGED_PRICING.driverMonthly
               : row.unitType === "trailer" ? MANAGED_PRICING.trailerMonthly : MANAGED_PRICING.truckMonthly}/month beginning at the next billing cycle. A newly active driver also adds the app's separate $1/month driver charge, whether or not managed support is selected. The existing Company rate stays the same. Contact the customer, confirm this exact added managed charge, and record where their agreement can be found. This action updates Stripe without a mid-cycle managed charge, checks future billing phases, and then enrolls the unit. No DQ-file setup fee is added here.</Text>
             <TextInput style={styles.input} value={unitAgreements[row.collectionId + ":" + row.id] || ""}
@@ -862,7 +1072,12 @@ export default function OwnerManaged() {
             <Button label="Update billing and enroll approved unit" subtle
               onPress={() => void enrollUnit(row)} disabled={!!busyItem} />
           </>}
-          {row.kind === "removal" && row.collectionId && <>
+          {row.kind === "removal" && row.collectionId && detail.coverage.servicePlanVersion === 2 && <>
+            <Text style={styles.small}>This unit is inactive. Its deadlines have left the work queue. Confirm the roster change to clear it from the support list. Trucks and trailers have no unit charge; check the driver tier separately if this was a driver.</Text>
+            <Button label="Confirm inactive unit removal" subtle
+              onPress={() => void reviewV2Unit(row, "remove")} disabled={!!busyItem} />
+          </>}
+          {row.kind === "removal" && row.collectionId && detail.coverage.servicePlanVersion !== 2 && <>
             <Text style={styles.small}>The unit is inactive, so its deadlines are no longer in the work queue. Its managed charge remains until this billing change succeeds. Review the customer's change, then remove the ${row.unitType === "driver" ? MANAGED_PRICING.driverMonthly : row.unitType === "trailer" ? MANAGED_PRICING.trailerMonthly : MANAGED_PRICING.truckMonthly}/month managed charge from the next billing cycle. No midcycle credit is created. The app subscription continues.</Text>
             <Button label="Reduce billing and remove managed unit" subtle
               onPress={() => void removeUnit(row)} disabled={!!busyItem || !detail.managedStripeSubscriptionId} />
@@ -870,28 +1085,32 @@ export default function OwnerManaged() {
           {!row.kind && <TextInput style={styles.input} value={itemNotes["custom:" + row.id] || ""}
             onChangeText={value => setItemNotes(previous => ({ ...previous, ["custom:" + row.id]: value }))}
             placeholder="Where did you verify the filing due date?" multiline />}
-          {!row.kind && !row.reason.startsWith("Recurring") && <Button label="Accept verified due date" subtle
+          {detail.coverage.serviceLevel !== "assisted" && !row.kind && !row.reason.startsWith("Recurring") && <Button label="Accept verified due date" subtle
             onPress={() => void acceptCustom(row.id)} disabled={!!busyItem} />}
         </View>)}
       </>}
       {(["company", "drivers", "fleet"] as (keyof Areas)[]).map(area => {
         if (!detail.coverage.areas[area]) return null;
-        const list = detail.items.filter(item => item.area === area).sort((a, b) =>
-          urgency(a).rank - urgency(b).rank || (a.days ?? Infinity) - (b.days ?? Infinity) || a.label.localeCompare(b.label));
+        const list = detail.items.filter(item => item.area === area).sort(customerOrder);
         return <View key={area}><Text style={styles.subheading}>{AREA_LABEL[area]}</Text>
-          {list.length === 0 && <Text style={styles.help}>{area === "drivers" ? "No active managed driver requirements." : area === "fleet" ? "No active managed trucks or trailers." : "No open managed Company requirements."}</Text>}
+          {list.length === 0 && <Text style={styles.help}>{area === "drivers" ? "No active drivers on this account." : area === "fleet" ? "No active trucks or trailers on this account." : "No Company requirements to show."}</Text>}
           {list.map(item => <View key={item.key} style={styles.item}>
             <Text style={[styles.urgency, { color: urgency(item).color }]}>{urgency(item).label}</Text>
             <Text style={styles.accountTitle}>{item.label}</Text>
-            <Text style={styles.small}>{item.status === "not_applicable" ? "Not applicable · excluded from urgent counts" : item.status === "completed" ? item.key.endsWith(":dq") ? "All eight DQ checks confirmed" : "Completed · view completion history below" : item.dueDate ? "Due " + item.dueDate + " · " + (item.days! < 0 ? Math.abs(item.days!) + " days overdue" : item.days + " days left") : item.issue || "Date not set"}
+            <Text style={styles.small}>{item.form2290Truck && item.status === "completed" ? "Schedule 1 recorded for this truck and tax year" : item.status === "not_applicable" ? "Not applicable · excluded from urgent counts" : item.status === "completed" ? item.key.endsWith(":dq") ? "All eight DQ checks confirmed" : "Completed · view completion history below" : item.dueDate ? "Due " + fmtDate(item.dueDate) + " · " + (item.days! < 0 ? Math.abs(item.days!) + " days overdue" : item.days + " days left") : item.issue || "Date not set"}
               {" · "}{item.status.replaceAll("_", " ")}</Text>
-            <Button label={expandedItems[item.key] ? "Hide actions" : "Update or log work ›"} subtle
-              onPress={() => setExpandedItems(previous => ({ ...previous, [item.key]: !previous[item.key] }))} />
+            <Button label={expandedItems[item.key] ? "Hide actions" : detail.setupOnly ? "Review or enter starting record ›" : detail.coverage.serviceLevel === "assisted" ? "View or log work ›" : "Update or log work ›"} subtle
+              onPress={() => {
+                focusDetail.current = false;
+                setExpandedItems(previous => ({ ...previous, [item.key]: !previous[item.key] }));
+              }} />
             {expandedItems[item.key] && <>
             {!!item.note && <Text style={styles.small}>Last note: {item.note}</Text>}
             {item.key === "company:boc3" && <Text style={styles.help}>BOC-3 has no annual renewal. Confirm the filing from the customer's record, then mark it complete here. This updates their Company view.</Text>}
-            {item.key.endsWith(":dq") && <Text style={styles.help}>Verify each document or qualification before updating its check. These are the same eight checks shown in the customer's Driver view. Do not mark an item on file until the carrier confirms it.</Text>}
-            {detail.coverage.status === "active" && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <>
+            {item.key.endsWith(":dq") && <Text style={styles.help}>{detail.coverage.serviceLevel === "assisted"
+              ? "Assisted Tracking: the customer maintains these DQ statuses in their Driver view. Send guidance and log your follow-up here."
+              : "Verify each document or qualification before updating its check. These are the same eight checks shown in the customer's Driver view. Choose the exact SPE or LCV status; each change saves once with your verification note. Do not mark an item on file until the carrier confirms it. One-time setup records existing file status; preparing missing DQ documents is a separate service."}</Text>}
+            {detail.coverage.serviceLevel !== "assisted" && (detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <>
               <Text style={styles.label}>{dateInputLabel(item)}</Text>
               <TextInput style={styles.input} value={itemDates[item.key] || ""}
                 onChangeText={value => { setItemDates(previous => ({ ...previous, [item.key]: formatDateInput(value) }));
@@ -900,9 +1119,9 @@ export default function OwnerManaged() {
               <Text style={styles.small}>Current app date: {item.sourceInputDate ? isoToInput(item.sourceInputDate) : "not set"}. A source note is required to save a new date.</Text>
             </>}
             {item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <Text style={styles.label}>Where did you verify this date? (required to save)</Text>}
-            {item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" && <>
+            {detail.coverage.serviceLevel !== "assisted" && item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" && <>
               <Text style={styles.label}>Completion date (MM-DD-YYYY)</Text>
-              <TextInput style={styles.input} value={completionDates[item.key] || isoToInput(currentDate)}
+              <TextInput style={styles.input} value={completionDates[item.key] ?? isoToInput(currentDate)}
                 onChangeText={value => setCompletionDates(previous => ({ ...previous, [item.key]: formatDateInput(value) }))}
                 placeholder="MM-DD-YYYY" keyboardType="numbers-and-punctuation" />
               <Text style={styles.help}>Confirm the filing or renewal first. Mark complete advances recurring deadlines or closes one-time BOC-3, just as it does in the customer view.</Text>
@@ -912,48 +1131,104 @@ export default function OwnerManaged() {
               onChangeText={value => { setItemNotes(previous => ({ ...previous, [item.key]: value }));
                 setItemFeedback(previous => ({ ...previous, [item.key]: "" })); }}
               placeholder={item.key.endsWith(":dq") || OWNER_COMPLETION_IDS.includes(item.key.slice(8)) ? "Document or source confirming this update" : editableDate(item) ? "Source of verified date, such as the carrier's document" : "Note what you sent or what needs follow-up"} multiline />
-            {item.key.endsWith(":dq") && DQ_CHECKS.map(check => {
+            {item.form2290Truck && <Form2290Editor truck={item.form2290Truck} period={item.form2290Period}
+              disabled={!!busyItem}
+              readOnly={detail.coverage.serviceLevel === "assisted" && !detail.setupOnly}
+              onSave={async (review, period) => {
+                const note = (itemNotes[item.key] || "").trim();
+                if (note.length < 8) throw new Error("Enter a source note of at least 8 characters above, then save.");
+                await call("updateOwnerForm2290", { carrierId: detail.carrierId,
+                  vehicleId: item.form2290Truck!.id, review, period, note,
+                  sourceVersion: item.sourceVersion, setupOnly: detail.setupOnly === true });
+                setItemNotes(previous => ({ ...previous, [item.key]: "" }));
+                await open(detail.carrierId, detail.setupOnly === true);
+                setItemFeedback(previous => ({ ...previous, [item.key]: "Form 2290 review saved to the customer's Company and Fleet views." }));
+              }} />}
+            {item.annual2290 && <>
+              <Text style={styles.help}>Annual review for {item.annual2290Period}–{Number(item.annual2290Period) + 1}. This is a filing reminder, not proof that any VIN was filed. Truck-specific answers remain in the truck reviews. The customer can turn this optional reminder on or off in Company.</Text>
+              <Text style={styles.small}>{item.annual2290.reviewedPeriods?.[item.annual2290Period || ""]
+                ? `Reviewed ${fmtDate(item.annual2290.reviewedPeriods[item.annual2290Period || ""].reviewedOn)}`
+                : "No annual review recorded yet."}</Text>
+              {detail.coverage.serviceLevel !== "assisted" && <Button
+                label={item.annual2290.reviewedPeriods?.[item.annual2290Period || ""] ? "Reopen annual review" : "Record annual review done"}
+                subtle disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
+                onPress={() => void (async () => {
+                  const note = (itemNotes[item.key] || "").trim();
+                  if (note.length < 8) { setItemFeedback(previous => ({ ...previous, [item.key]: "Enter a source or reason of at least 8 characters above." })); return; }
+                  try {
+                    await call("updateOwnerAnnual2290", { carrierId: detail.carrierId,
+                      action: item.annual2290?.reviewedPeriods?.[item.annual2290Period || ""] ? "reopen" : "review",
+                      note, sourceVersion: item.sourceVersion, setupOnly: detail.setupOnly === true });
+                    await open(detail.carrierId, detail.setupOnly === true);
+                    setItemFeedback(previous => ({ ...previous, [item.key]: "Annual review updated in the customer's Company view." }));
+                  } catch (error: any) { setItemFeedback(previous => ({ ...previous, [item.key]: error?.message || "Could not save annual review." })); }
+                })()} />}
+            </>}
+            {detail.coverage.serviceLevel !== "assisted" && item.key.endsWith(":dq") && DQ_CHECKS.map(check => {
               const current = item.dqChecks?.[check.field] ?? (check.status ? "missing" : false);
-              const next = check.status ? current === "missing" ? "on_file" : current === "on_file" ? "not_applicable" : "missing" : !current;
-              const label = check.status ? String(current).replaceAll("_", " ") : current === true ? "On file" : "Missing";
-              return <View key={check.field} style={styles.row}>
+              const label = current === "on_file" || current === true ? "On file"
+                : current === "not_applicable" ? "Not applicable" : "Missing";
+              const disabled = !!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly);
+              return <View key={check.field} style={{ marginBottom: 12 }}>
                 <Text style={styles.small}>{check.label}: {label}</Text>
-                <Button label={check.status ? "Change status" : current === true ? "Mark missing" : "Confirm on file"} subtle
-                  disabled={!!busyItem || detail.coverage.status !== "active"}
-                  onPress={() => void updateDq(item, check.field, next)} />
+                {check.status ? <View style={styles.row}>
+                  {([ ["missing", "Mark missing"], ["on_file", "Confirm on file"],
+                    ["not_applicable", "Mark not applicable"] ] as const).map(([value, action]) =>
+                    <Button key={value} label={action} subtle disabled={disabled || current === value}
+                      onPress={() => void updateDq(item, check.field, value)} />)}
+                </View> : <Button label={current === true ? "Mark missing" : "Confirm on file"} subtle
+                  disabled={disabled} onPress={() => void updateDq(item, check.field, !current)} />}
               </View>;
             })}
             <View style={styles.row}>
-              {detail.coverage.status === "active" && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) &&
+              {detail.coverage.serviceLevel !== "assisted" && (detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) &&
                 <Button label="Save verified date" disabled={!!busyItem}
                   onPress={() => void saveDeadline(item)} />}
               {guideUrl(item.key) && <Button label="Open public guide" subtle
                 onPress={() => { const url = guideUrl(item.key); if (url) void Linking.openURL(url); }} />}
-              {item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" &&
-                <Button label="Mark complete" disabled={!!busyItem || detail.coverage.status !== "active"}
+              {detail.coverage.serviceLevel !== "assisted" && item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" &&
+                <Button label="Mark complete" disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
                   onPress={() => void completeCompany(item)} />}
-              {item.key.startsWith("company:") && !item.key.startsWith("custom:") &&
+              {detail.coverage.serviceLevel !== "assisted" && item.key.startsWith("company:") && item.key !== "company:form2290Annual" && !item.key.startsWith("custom:") &&
                 <Button label={item.status === "not_applicable" ? "Start tracking again" : "This requirement does not apply"} subtle
-                  disabled={!!busyItem || detail.coverage.status !== "active"}
+                  disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
                   onPress={() => void setCompanyApplicable(item, item.status === "not_applicable")} />}
-              <Button label="Log instructions I sent" subtle disabled={!!busyItem || detail.coverage.status !== "active" || item.status === "completed" || item.status === "not_applicable"}
+              {!detail.setupOnly && <Button label="Log instructions I sent" subtle disabled={!!busyItem || detail.coverage.status !== "active" || item.status === "completed" || item.status === "not_applicable"}
                 onPress={() => void record(item, "instructions_sent")} />
-              <Button label="Log waiting on customer" subtle disabled={!!busyItem || detail.coverage.status !== "active" || item.status === "completed" || item.status === "not_applicable"}
+              }{!detail.setupOnly && <Button label="Log waiting on customer" subtle disabled={!!busyItem || detail.coverage.status !== "active" || item.status === "completed" || item.status === "not_applicable"}
                 onPress={() => void record(item, "waiting_on_customer")} />
-              <Button label="Flag for follow-up" subtle disabled={!!busyItem || detail.coverage.status !== "active" || item.status === "completed" || item.status === "not_applicable"}
+              }{!detail.setupOnly && <Button label="Flag for follow-up" subtle disabled={!!busyItem || detail.coverage.status !== "active" || item.status === "completed" || item.status === "not_applicable"}
                 onPress={() => void record(item, "follow_up_due")} />
+              }
             </View>
-            {(() => {
-              const records = detail.completionHistory?.find(row => row.itemKey === item.key)?.records || [];
+            {item.form2290Truck && (() => {
+              const updates = detail.history.filter(row => row.itemKey === item.key);
               return <View>
+                <Text style={styles.label}>Form 2290 review and work history ({updates.length})</Text>
+                {updates.length === 0 && <Text style={styles.small}>No owner review or follow-up recorded for this truck and tax year yet. The customer's current answers are shown above.</Text>}
+                {updates.map(row => <Text key={row.id} style={styles.small}>
+                  {row.createdAtMillis ? new Date(row.createdAtMillis).toLocaleString() : "Recent"} · {row.type.replaceAll("_", " ")}{row.reviewSummary ? ` · ${row.reviewSummary}` : ""}{row.note ? ` · Note: ${row.note}` : ""}
+                </Text>)}
+              </View>;
+            })()}
+            {!item.form2290Truck && (() => {
+              const records = detail.completionHistory?.find(row => row.itemKey === item.key)?.records || [];
+              const updates = detail.history.filter(row => row.itemKey === item.key
+                && row.type !== "requirement_completed" && row.type !== "setup_requirement_completed");
+              return <View>
+                <Text style={styles.label}>Record updates ({updates.length})</Text>
+                {updates.length === 0 && <Text style={styles.small}>No recent date, DQ, or work update recorded for this item.</Text>}
+                {updates.map(row => <Text key={row.id} style={styles.small}>
+                  {row.createdAtMillis ? new Date(row.createdAtMillis).toLocaleString() : "Recent"} · {recordUpdateText(row)}{row.note ? ` · Note: ${row.note}` : ""}
+                </Text>)}
                 <Text style={styles.label}>Completion history ({records.length})</Text>
-                {records.length === 0 && <Text style={styles.small}>No completion records yet.</Text>}
+                {records.length === 0 && <Text style={styles.small}>No completed filing or renewal recorded yet. Saving a date does not mark it complete.</Text>}
                 {records.map((record, index) => {
                   const deleteKey = `${detail.carrierId}:${item.key}:${record.id}`;
                   return <View key={record.id}>
                     <View style={styles.row}>
-                      <Text style={styles.small}>{record.completionDate || "Date not recorded"} · {record.previousDueDate || "—"} → {record.nextDueDate || "—"}</Text>
-                      <Button label="Delete" subtle disabled={!!busyItem} onPress={() => setPendingHistoryDelete(deleteKey)} />
+                      <Text style={styles.small}>{fmtDate(record.completionDate)} · {fmtDate(record.previousDueDate)} → {fmtDate(record.nextDueDate)}</Text>
+                      {!detail.setupOnly && detail.coverage.serviceLevel !== "assisted" && <Button label="Delete" subtle disabled={!!busyItem} onPress={() => setPendingHistoryDelete(deleteKey)} />}
                     </View>
                     {pendingHistoryDelete === deleteKey && <>
                       <Text style={styles.help}>{index === 0
@@ -973,8 +1248,10 @@ export default function OwnerManaged() {
           </View>)}
         </View>;
       })}
-      <Text style={styles.subheading}>Action history</Text>
-      <Text style={styles.help}>Each entry is saved with the item, your note, and the time. This history records your work; it does not confirm an email was delivered.</Text>
+      <Text style={styles.subheading}>{detail.setupOnly ? "One-time setup activity" : "Action history"}</Text>
+      <Text style={styles.help}>{detail.setupOnly
+        ? "Verified dates, DQ status checks, and starting units are recorded here with their source notes. A date update is separate from a completed filing or renewal."
+        : "Each entry is saved with the item, your note, and the time. This history records your work; it does not confirm an email was delivered."}</Text>
       {detail.history.length === 0 && <Text style={styles.small}>No action recorded yet.</Text>}
       {detail.history.map(row => <Text key={row.id} style={styles.history}>
         {row.createdAtMillis ? new Date(row.createdAtMillis).toLocaleString() : "Recent"} · {row.type.replaceAll("_", " ")}{row.itemLabel || row.itemKey ? " · " + (row.itemLabel || detail.items.find(item => item.key === row.itemKey)?.label || row.itemKey) : ""}{row.note ? " · " + row.note : ""}

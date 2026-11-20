@@ -97,28 +97,28 @@ export const complianceGuideEntries: ComplianceGuideEntry[] = [
     iconText: "2290",
 
     summary:
-      "Track the normal annual Form 2290 deadline for a July-use fleet.",
+      "Review Form 2290 by truck, VIN, and July–June tax year.",
 
     whatItIs:
       "Form 2290 is the federal Heavy Highway Vehicle Use Tax return for taxable heavy highway vehicles.",
 
     whatYouEnter:
-      "For the standard annual tracker, you generally do not need to create your own annual due date. We Heart Paperwork uses August 31 for vehicles first used on public highways in July.",
+      "For each truck, confirm its taxable gross weight, first month of public-road use during the tax year, and whether your company filed a Form 2290 Schedule 1 listing its VIN. Record where the stamped Schedule 1 is kept.",
 
     howItWorks:
-      "The main company tracker follows a fixed annual August 31 cycle. It does not turn the filing date into a new anniversary date.",
+      "The Company card summarizes the same truck records shown in Fleet. A new account starts with needs-verification statuses, not an assumed August 31 overdue filing. A truck first used after July can have a different filing deadline.",
 
     markComplete:
-      "Marking the annual cycle complete records the completion in history and advances the tracker to August 31 of the following year.",
+      "Record filing for each covered VIN and tax year. Paid and tax-suspended filings are separate answers. The next July–June year starts a fresh review; an older unanswered filing stays visible until resolved.",
 
     notifications:
-      "For the annual tracked deadline, We Heart Paperwork can send reminders 15 days before, 5 days before, and on the due date.",
+      "The app can send 15-day, 5-day, and due-day reminders only after the truck is confirmed subject to Form 2290, first use is known, and the filing is marked not filed. Unknown answers do not create a guessed overdue alert.",
 
     history:
-      "Each completed annual cycle is stored in Compliance History. Reversing the newest completion can restore the previous annual due date.",
+      "Truck answers are kept by tax year and can be updated. Older company-wide records remain stored but do not set current truck filing status.",
 
     helpfulToKnow:
-      "A taxable vehicle first used after July can have a separate Form 2290 deadline, generally the last day of the month following the month of first use. The single annual company tracker is designed for the normal July-use fleet cycle and does not replace tracking a later first-use filing when one occurs.",
+      "Taxable gross weight can include a customary trailer and load, so truck GVWR alone may not answer the 55,000-pound question. A low-mileage suspension may remove payment but not the filing requirement. Check the IRS instructions for a privately purchased used truck.",
 
     sources: [
       {

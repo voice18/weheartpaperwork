@@ -28,10 +28,28 @@ const stagingFirebaseConfig = {
   appId: "1:672173656801:web:9e1f2a3525a416f23d45a0",
 };
 
-export const appEnvironment =
-  process.env.EXPO_PUBLIC_APP_ENV === "staging" ? "staging" : "production";
+// The hostname is authoritative on the web. A previously cached bundle or an
+// accidental cross-environment deploy must never send staging visitors to the
+// production Firebase account (or vice versa).
+const webHostname = Platform.OS === "web" && typeof window !== "undefined"
+  ? window.location.hostname.toLowerCase()
+  : "";
+const stagingHostname = webHostname === "weheartpaperwork-staging.web.app" ||
+  webHostname === "weheartpaperwork-staging.firebaseapp.com" ||
+  (webHostname.startsWith("weheartpaperwork-staging--") && webHostname.endsWith(".web.app"));
+const productionHostname = webHostname === "weheartpaperwork.com" ||
+  webHostname === "www.weheartpaperwork.com" ||
+  webHostname === "dot-compliance-dashboard.web.app" ||
+  webHostname === "dot-compliance-dashboard.firebaseapp.com" ||
+  (webHostname.startsWith("dot-compliance-dashboard--") && webHostname.endsWith(".web.app"));
+
+export const appEnvironment = stagingHostname ? "staging" : productionHostname ? "production"
+  : process.env.EXPO_PUBLIC_APP_ENV === "staging" ? "staging" : "production";
 
 export const isStaging = appEnvironment === "staging";
+// Production keeps the existing signup flow until the new billing release is enabled.
+export const servicePlansV2Enabled = isStaging ||
+  (appEnvironment === "production" && process.env.EXPO_PUBLIC_SERVICE_PLANS_V2_ENABLED === "true");
 
 const firebaseConfig = isStaging
   ? stagingFirebaseConfig

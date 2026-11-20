@@ -4,13 +4,14 @@ import Head from "expo-router/head";
 import { httpsCallable } from "firebase/functions";
 import { collection, doc, getDoc, onSnapshot } from "firebase/firestore";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { auth, db, functions } from "../../lib/firebase";
+import { auth, db, functions, servicePlansV2Enabled } from "../../lib/firebase";
 import { MANAGED_COMPANY_SETUP_TOTAL, MANAGED_PRICING } from "../../lib/managedPricing";
 import { useManagedSupportAvailability } from "../../lib/useManagedSupportAvailability";
 
 type Area = "company" | "drivers" | "fleet";
 type Areas = Record<Area, boolean>;
 type Coverage = { status?: string; areas?: Areas; effectiveDate?: string | null;
+  servicePlanVersion?: number;
   managedUnitIds?: { driverIds?: string[]; vehicleIds?: string[] } };
 type ServiceRequest = { status?: string; areas?: Areas; updatedAt?: unknown;
   preferredEmail?: string; preferredPhone?: string; textPermission?: boolean;
@@ -90,6 +91,7 @@ export default function ManagedTrackingChoices() {
   const [textPermission, setTextPermission] = useState<boolean | null>(null);
   const [buildDqFiles, setBuildDqFiles] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [redirectingToTieredPlans, setRedirectingToTieredPlans] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [formError, setFormError] = useState("");
@@ -104,6 +106,12 @@ export default function ManagedTrackingChoices() {
       if (!active) return;
       const currentCoverage = current.exists() ? current.data() as Coverage : null;
       const currentRequest = pending.exists() ? pending.data() as ServiceRequest : null;
+      if (servicePlansV2Enabled && (carrier.data()?.billing?.status === "free" ||
+          currentCoverage?.servicePlanVersion === 2)) {
+        setRedirectingToTieredPlans(true);
+        router.replace("/(app)/service-plan" as any);
+        return;
+      }
       setCoverage(currentCoverage);
       setServiceRequest(currentRequest);
       setHasAppAccess(["active", "trialing"].includes(String(carrier.data()?.billing?.status || "")));
@@ -306,7 +314,7 @@ export default function ManagedTrackingChoices() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not withdraw this quote."); }
     finally { setSaving(false); }
   };
-  if (managedAvailable === null) return <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}><ActivityIndicator /></View>;
+  if (managedAvailable === null || redirectingToTieredPlans) return <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}><ActivityIndicator /></View>;
   if (!managedAvailable && coverage?.status !== "active" &&
       !["paid_awaiting_start", "active", "end_scheduled"].includes(serviceRequest?.status || ""))
     return <ScrollView style={styles.page} contentContainerStyle={styles.content}>

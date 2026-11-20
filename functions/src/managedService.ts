@@ -7,8 +7,11 @@ import Stripe from "stripe";
 import { queueOwnerEmail } from "./ownerNotifications";
 import { MANAGED_PRICING } from "./managedPricing";
 import { managedUnitIdsForSave } from "./managedCoverageTransition";
+import { freeSetupOpen } from "./freeSetupAccess";
 import { addUnitToManagedBilling, removeUnitFromManagedBilling } from "./managedUnitBilling";
 import { complianceAddDays, complianceAddYears, complianceDaysFrom, complianceToday, complianceUsdotDue, complianceNextIftaQuarterDue, complianceFollowingIftaQuarterDue, complianceIftaQuarterEnd, complianceFixedCalendarDue, validComplianceDate } from "./sharedComplianceDates";
+import { Form2290Truck, form2290Due, form2290InOwnerScope, form2290Period, form2290PeriodsToShow, form2290State } from "./sharedForm2290";
+import { Annual2290Record, annual2290Period, annual2290ReminderDate } from "./sharedAnnual2290";
 
 type Area = "company" | "drivers" | "fleet";
 type Areas = Record<Area, boolean>;
@@ -16,13 +19,14 @@ type Data = Record<string, unknown>;
 type WorkStatus = "not_started" | "instructions_sent" | "waiting_on_customer" | "follow_up_due" | "needs_review" | "completed" | "not_applicable";
 type Item = { key: string; area: Area; label: string; dueDate: string | null; days: number | null;
   issue: string | null; status: WorkStatus; note: string | null;
-  sourceVersion: string | null; sourceInputDate: string | null; dqChecks?: Record<string, boolean | string> };
+  sourceVersion: string | null; sourceInputDate: string | null; dqChecks?: Record<string, boolean | string>;
+  form2290Truck?: Form2290Truck; form2290Period?: string; annual2290?: Annual2290Record; annual2290Period?: string };
 const COMPANY_ITEMS = [
-  ["mcs150", "MCS-150 / USDOT update"], ["tax2290", "Form 2290 heavy vehicle use tax"],
-  ["fmcsa-portal", "FMCSA Portal access"], ["ucr", "UCR registration"],
-  ["ifta", "IFTA license and decals"], ["ifta-quarterly", "IFTA quarterly return"],
-  ["irp", "IRP registration renewal"], ["insurance", "Commercial auto insurance"],
-  ["drug", "Drug and alcohol consortium renewal"], ["boc3", "BOC-3 process agent status"],
+  ["mcs150", "MCS-150 / USDOT biennial update"],
+  ["fmcsa-portal", "FMCSA Portal account access"], ["ucr", "UCR — unified carrier registration"],
+  ["ifta", "IFTA license & decals annual renewal"], ["ifta-quarterly", "IFTA quarterly fuel tax return"],
+  ["irp", "IRP apportioned registration renewal"], ["insurance", "Commercial auto insurance renewal"],
+  ["drug", "Drug & alcohol consortium Renewal"], ["boc3", "BOC-3 process agent filing"],
 ] as const;
 const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
 
@@ -38,6 +42,35 @@ function identifier(value: unknown): string {
 }
 function object(value: unknown): Data {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Data : {};
+}
+function requireRecordEditAllowed(coverage: Data): void {
+  if (coverage.servicePlanVersion === 2 && coverage.serviceLevel === "assisted")
+    throw new HttpsError("permission-denied", "Assisted customers maintain their own dates, completion records, and applicability. You can log instructions and follow-up.");
+}
+async function freeSetupAwaitingWork(carrierId: string): Promise<boolean> {
+  const db = admin.firestore();
+  const [setup, carrier, coverage] = await Promise.all([
+    db.collection("serviceSetupV2").doc(carrierId).get(),
+    db.collection("carriers").doc(carrierId).get(),
+    db.collection("managedServiceCoverage").doc(carrierId).get(),
+  ]);
+  return carrier.exists && freeSetupOpen(setup.data(), carrier.data(), coverage.data());
+}
+async function assertOwnerArea(tx: FirebaseFirestore.Transaction, carrierId: string,
+  coverage: Data, area: Area, setupOnly: boolean): Promise<void> {
+  if (!setupOnly) {
+    if (coverage.status !== "active" || object(coverage.areas)[area] !== true)
+      throw new HttpsError("failed-precondition", "This area is not actively managed.");
+    requireRecordEditAllowed(coverage);
+    return;
+  }
+  const db = admin.firestore();
+  const [setup, carrier] = await Promise.all([
+    tx.get(db.collection("serviceSetupV2").doc(carrierId)),
+    tx.get(db.collection("carriers").doc(carrierId)),
+  ]);
+  if (!carrier.exists || !freeSetupOpen(setup.data(), carrier.data(), coverage))
+    throw new HttpsError("failed-precondition", "This one-time setup is no longer open. Refresh the setup list.");
 }
 function date(value: unknown): string | null {
   return validComplianceDate(value);
@@ -96,6 +129,18 @@ async function account(carrierId: string, coverage: Data) {
   };
   if (areas.company === true) {
     const stored = new Map(compliance.docs.map(row => [row.id, row.data()]));
+    const annual = stored.get("form2290Annual") as Annual2290Record | undefined;
+    if (annual?.enabled === true) {
+      const period = annual2290Period(current);
+      const reviewed = annual.reviewedPeriods?.[period];
+      const due = annual2290ReminderDate(annual, current);
+      add(items, "company:form2290Annual", "company", "Form 2290 · annual filing review", due, current,
+        reviewed ? null : "Review this tax year’s company filing status; each truck’s VIN is checked separately.");
+      const annualItem = items[items.length - 1];
+      annualItem.annual2290 = annual;
+      annualItem.annual2290Period = period;
+      if (reviewed) { annualItem.status = "completed"; annualItem.issue = null; }
+    }
     for (const [key, label] of COMPANY_ITEMS) {
       const value = stored.get(key) ?? {};
       if (value.applicable === false) {
@@ -126,17 +171,21 @@ async function account(carrierId: string, coverage: Data) {
     if (value.status === "inactive") {
       if (driverIds?.has(row.id)) pendingCustom.push({ id: row.id,
         name: String(value.name || "Driver"), kind: "removal", collectionId: "drivers", unitType: "driver",
-        reason: "Managed driver is inactive. Remove its managed charge before the next invoice." });
+        reason: coverage.servicePlanVersion === 2
+          ? "Managed driver is inactive. Confirm the roster change and review the driver tier."
+          : "Managed driver is inactive. Remove its managed charge before the next invoice." });
       continue;
     }
     const name = typeof value.name === "string" && value.name.trim() ? value.name.trim() : "Driver";
     if (driverIds && !driverIds.has(row.id)) {
       pendingCustom.push({ id: row.id, name, kind: "unit", collectionId: "drivers", unitType: "driver",
-        reason: "New driver is outside paid managed scope; contact the customer before enrolling" });
+        reason: coverage.servicePlanVersion === 2
+          ? "New driver awaits review before support begins; check the driver tier."
+          : "New driver is outside paid managed scope; contact the customer before enrolling" });
       continue;
     }
-    add(items, "driver:" + row.id + ":cdl", "drivers", name + " · CDL expiration", value.cdlExpiration, current);
-    add(items, "driver:" + row.id + ":medical", "drivers", name + " · Medical qualification", value.medicalExpiration, current);
+    add(items, "driver:" + row.id + ":cdl", "drivers", name + " · CDL Expiration", value.cdlExpiration, current);
+    add(items, "driver:" + row.id + ":medical", "drivers", name + " · Medical qualification expiration", value.medicalExpiration, current);
     add(items, "driver:" + row.id + ":mvr", "drivers", name + " · Annual MVR review",
       plus(date(value.mvrDue), 1, "year"), current);
     add(items, "driver:" + row.id + ":clearinghouse", "drivers", name + " · Annual Clearinghouse query",
@@ -162,22 +211,53 @@ async function account(carrierId: string, coverage: Data) {
       if (vehicleIds?.has(row.id)) pendingCustom.push({ id: row.id,
         name: String(value.unitNumber || "Vehicle"), kind: "removal", collectionId: "vehicles",
         unitType: value.type === "trailer" ? "trailer" : "truck",
-        reason: "Managed vehicle is inactive. Remove its managed charge before the next invoice." });
+        reason: coverage.servicePlanVersion === 2
+          ? "Managed vehicle is inactive. Confirm the roster change; no per-unit charge applies."
+          : "Managed vehicle is inactive. Remove its managed charge before the next invoice." });
       continue;
     }
     const unit = typeof value.unitNumber === "string" && value.unitNumber.trim() ? value.unitNumber.trim() : "Vehicle";
     if (vehicleIds && !vehicleIds.has(row.id)) {
       pendingCustom.push({ id: row.id, name: unit, kind: "unit", collectionId: "vehicles",
         unitType: value.type === "trailer" ? "trailer" : "truck",
-        reason: "New vehicle is outside paid managed scope; contact the customer before enrolling" });
+        reason: coverage.servicePlanVersion === 2
+          ? "New truck or trailer awaits review before support begins; no per-unit charge applies."
+          : "New vehicle is outside paid managed scope; contact the customer before enrolling" });
       continue;
     }
     const label = (value.type === "trailer" ? "Trailer " : "Truck ") + unit;
     if (!(value.type === "trailer" && value.registrationPermanent === true))
       add(items, "fleet:" + row.id + ":registration", "fleet", label + " · Registration",
         value.registrationExpiration, current);
-    add(items, "fleet:" + row.id + ":inspection", "fleet", label + " · Annual DOT inspection",
+    add(items, "fleet:" + row.id + ":inspection", "fleet", label + " · Annual inspection",
       value.inspectionExpiration, current);
+  }
+  // Form 2290 belongs to each truck and tax period. Company work is a rollup
+  // of these truck records; the legacy company tax2290 document is ignored.
+  if (areas.company === true) for (const row of vehicles.docs) {
+    const vehicle = { id: row.id, ...row.data() } as Form2290Truck;
+    if (vehicle.type !== "truck" || vehicle.status === "inactive") continue;
+    // New units do not enter recurring service work until the owner includes
+    // them in the agreed roster. One-time setup has no managed unit roster.
+    if (coverage.servicePlanVersion === 2 &&
+        !form2290InOwnerScope(row.id, object(coverage.managedUnitIds).vehicleIds)) continue;
+    for (const period of form2290PeriodsToShow(vehicle, current)) {
+      const state = form2290State(vehicle, period, current);
+      const due = state.kind === "filing_needed" || state.kind === "overdue" ? state.due : null;
+      add(items, `fleet:${row.id}:2290:${period}`, "company",
+        `Truck ${vehicle.unitNumber || "—"} · Form 2290 · ${period}–${Number(period) + 1}`,
+        due, current, state.kind === "needs_review" || state.kind === "proof_needed" ? state.label : null);
+      const item = items[items.length - 1];
+      item.form2290Truck = vehicle;
+      item.form2290Period = period;
+      if (state.kind === "filed") { item.status = "completed"; item.issue = null; }
+      else if (state.kind === "not_applicable") { item.status = "not_applicable"; item.issue = null; }
+      else if (state.kind === "not_used") {
+        item.status = "not_started";
+        item.issue = "No public-road use yet. Update when the truck first goes on the road.";
+      }
+      else if (state.kind === "needs_review" || state.kind === "proof_needed") item.status = "needs_review";
+    }
   }
   const accepted = Array.isArray(coverage.acceptedCustomIds)
     ? coverage.acceptedCustomIds.filter((v): v is string => typeof v === "string") : [];
@@ -250,10 +330,14 @@ async function account(carrierId: string, coverage: Data) {
     stagingDemo: data.stagingDemo === true,
     billingStatus: object(data.billing).status ?? null,
     contact,
-    coverage: { status: coverage.status ?? "draft", areas, effectiveDate: coverage.effectiveDate ?? null,
+    coverage: { status: coverage.status ?? "draft", areas,
+      serviceLevel: coverage.serviceLevel ?? "managed",
+      servicePlanVersion: coverage.servicePlanVersion ?? 1,
+      effectiveDate: coverage.effectiveDate ?? null,
       anniversaryDate: plus(date(coverage.effectiveDate), 1, "year") },
     counts, items, pendingCustom, selfManagedUnitCounts,
-    managedStripeSubscriptionId: typeof billing.data()?.stripeSubscriptionId === "string"
+    managedStripeSubscriptionId: coverage.servicePlanVersion !== 2 &&
+      typeof billing.data()?.stripeSubscriptionId === "string"
       ? billing.data()!.stripeSubscriptionId : null,
     managedBillingStatus: typeof billing.data()?.status === "string" ? billing.data()!.status : null };
 }
@@ -345,6 +429,8 @@ export const saveManagedServiceCoverage = onCall({ region: "us-central1" }, asyn
     ]);
     if (previous.data()?.status === "active" && status === "draft")
       throw new HttpsError("failed-precondition", "Active managed coverage cannot be changed to a draft. End managed billing before pausing coverage.");
+    if (previous.data()?.servicePlanVersion === 2)
+      throw new HttpsError("failed-precondition", "This account uses the new service-plan controls.");
     const continuing = status === "active" && previous.data()?.status === "active" &&
       quote.data()?.status === "active" && serviceRequest.data()?.status === "active";
     if (status === "active") {
@@ -463,11 +549,24 @@ export const getManagedServiceAccount = onCall({ region: "us-central1" }, async 
   owner(request);
   const carrierId = identifier(request.data?.carrierId);
   const coverage = await admin.firestore().collection("managedServiceCoverage").doc(carrierId).get();
-  if (!coverage.exists) throw new HttpsError("not-found", "Managed coverage not found.");
-  const result = await account(carrierId, coverage.data() ?? {});
+  const setupOnly = request.data?.setupOnly === true;
+  if (setupOnly && !(await freeSetupAwaitingWork(carrierId)))
+    throw new HttpsError("failed-precondition", "This paid one-time setup is no longer awaiting work.");
+  if (setupOnly && coverage.data()?.status === "active")
+    throw new HttpsError("failed-precondition", "This customer has active recurring support. Open the service work queue instead.");
+  if (!setupOnly && !coverage.exists) throw new HttpsError("not-found", "Managed coverage not found.");
+  if (setupOnly) await admin.firestore().collection("serviceSetupV2").doc(carrierId).set({
+    workspaceOpenedAt: admin.firestore.FieldValue.serverTimestamp(),
+    workspaceOpenedBy: request.auth?.uid || "owner",
+  }, { merge: true });
+  const effectiveCoverage = setupOnly ? { status: "setup_only",
+    areas: { company: true, drivers: true, fleet: true }, serviceLevel: "setup_only" }
+    : coverage.data() ?? {};
+  const result = await account(carrierId, effectiveCoverage);
   if (!result) throw new HttpsError("not-found", "Carrier not found.");
-  const history = await admin.firestore().collection("managedServiceCoverage").doc(carrierId).collection("events")
-    .orderBy("createdAt", "desc").limit(30).get();
+  const history = await admin.firestore().collection(setupOnly ? "serviceSetupV2" : "managedServiceCoverage")
+    .doc(carrierId).collection("events")
+    .orderBy("createdAt", "desc").limit(100).get();
   const completionHistory = await Promise.all(result.items.map(async item => {
     const path = completionHistoryPath(carrierId, item.key);
     if (!path) return { itemKey: item.key, records: [] };
@@ -478,8 +577,13 @@ export const getManagedServiceAccount = onCall({ region: "us-central1" }, async 
       completedAtMillis: row.data().completedAt?.toMillis?.() ?? row.data().createdAt?.toMillis?.() ?? 0,
     })).sort((a, b) => b.completedAtMillis - a.completedAtMillis) };
   }));
-  return { ...result, completionHistory, coverage: { ...result.coverage, consentReference: coverage.data()?.consentReference ?? "" }, history: history.docs.map(row => ({ id: row.id, type: row.data().type,
-    itemKey: row.data().itemKey ?? null, itemLabel: row.data().itemLabel ?? null, note: row.data().note ?? null,
+  return { ...result, setupOnly, completionHistory, coverage: { ...result.coverage, consentReference: coverage.data()?.consentReference ?? "" }, history: history.docs.map(row => ({ id: row.id, type: row.data().type,
+    itemKey: row.data().itemKey ?? null, itemLabel: row.data().itemLabel ?? null,
+    note: row.data().note ?? row.data().verificationNote ?? null,
+    reviewSummary: row.data().review ? `First use ${row.data().review.firstUseMonth || "not confirmed"} · filing ${row.data().review.filing || "not confirmed"} · weight ${row.data().review.weight || "not confirmed"}${row.data().review.verifiedDueDate ? ` · IRS-confirmed due ${row.data().review.verifiedDueDate}` : ""}` : null,
+    previousInputDate: date(row.data().previousInputDate), inputDate: date(row.data().inputDate),
+    field: typeof row.data().field === "string" ? row.data().field : null,
+    previous: row.data().previous ?? null, value: row.data().value ?? null,
     createdAtMillis: row.data().createdAt?.toMillis?.() ?? null })) };
 });
 function completionHistoryPath(carrierId: string, key: string): string | null {
@@ -519,6 +623,7 @@ export const deleteManagedComplianceHistoryRecord = onCall({ region: "us-central
     const area = kind === "driver" ? "drivers" : kind === "fleet" ? "fleet" : "company";
     if (coverage.data()?.status !== "active" || object(coverage.data()?.areas)[area] !== true)
       throw new HttpsError("failed-precondition", "This area is not actively managed.");
+    requireRecordEditAllowed(coverage.data() ?? {});
     const units = object(coverage.data()?.managedUnitIds);
     if (kind === "driver" && Array.isArray(units.driverIds) && !units.driverIds.includes(itemKey.split(":")[1]))
       throw new HttpsError("permission-denied", "This driver is outside managed coverage.");
@@ -616,13 +721,16 @@ function workSourceRef(db: FirebaseFirestore.Firestore, carrierId: string, key: 
   FirebaseFirestore.DocumentReference | null {
   const parts = key.split(":");
   const carrier = db.collection("carriers").doc(carrierId);
-  if (parts[0] === "company" && parts.length === 2 && COMPANY_ITEMS.some(row => row[0] === parts[1]))
+  if (parts[0] === "company" && parts.length === 2 &&
+      (COMPANY_ITEMS.some(row => row[0] === parts[1]) || parts[1] === "form2290Annual"))
     return carrier.collection("compliance").doc(parts[1]);
   if (parts[0] === "driver" && parts.length === 3
     && ["cdl", "medical", "mvr", "clearinghouse", "dq"].includes(parts[2]))
     return carrier.collection("drivers").doc(identifier(parts[1]));
   if (parts[0] === "fleet" && parts.length === 3
     && ["registration", "inspection"].includes(parts[2]))
+    return carrier.collection("vehicles").doc(identifier(parts[1]));
+  if (parts[0] === "fleet" && parts.length === 4 && parts[2] === "2290" && /^\d{4}$/.test(parts[3]))
     return carrier.collection("vehicles").doc(identifier(parts[1]));
   if (parts[0] === "custom" && parts.length === 2)
     return carrier.collection("customRequirements").doc(identifier(parts[1]));
@@ -641,6 +749,7 @@ function checkedVersion(value: unknown): string | null {
 export const saveManagedServiceDeadline = onCall({ region: "us-central1" }, async request => {
   const actor = owner(request);
   const carrierId = identifier(request.data?.carrierId);
+  const setupOnly = request.data?.setupOnly === true;
   const itemKey = typeof request.data?.itemKey === "string" ? request.data.itemKey : "";
   const source = sourceForItem(admin.firestore(), carrierId, itemKey);
   if (!source) throw new HttpsError("failed-precondition", "This item does not support an owner date edit.");
@@ -656,16 +765,18 @@ export const saveManagedServiceDeadline = onCall({ region: "us-central1" }, asyn
   const db = admin.firestore();
   const coverageRef = db.collection("managedServiceCoverage").doc(carrierId);
   const activityRef = db.collection("managedServiceActivity").doc(carrierId).collection("events").doc();
-  const privateEventRef = coverageRef.collection("events").doc();
+  const privateEventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId)
+    : coverageRef).collection("events").doc();
   const coverageBefore = await coverageRef.get();
-  const currentItem = (await account(carrierId, coverageBefore.data() ?? {}))
+  const currentItem = (await account(carrierId, setupOnly
+    ? { areas: { company: true, drivers: true, fleet: true } }
+    : coverageBefore.data() ?? {}))
     ?.items.find(item => item.key === itemKey);
   if (!currentItem || currentItem.sourceVersion !== expectedVersion)
     throw new HttpsError("aborted", "This item changed. Refresh before saving.");
   return db.runTransaction(async tx => {
     const [coverage, current] = await Promise.all([tx.get(coverageRef), tx.get(source.ref)]);
-    if (coverage.data()?.status !== "active" || object(coverage.data()?.areas)[source.area] !== true)
-      throw new HttpsError("failed-precondition", "This area is not actively managed.");
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, source.area, setupOnly);
     if (sourceVersion(current) !== expectedVersion)
       throw new HttpsError("aborted", "This item changed on the customer side. Refresh before saving.");
     if (source.kind !== "company" && !current.exists)
@@ -673,6 +784,8 @@ export const saveManagedServiceDeadline = onCall({ region: "us-central1" }, asyn
     if (current.data()?.status === "inactive" || current.data()?.active === false
       || current.data()?.applicable === false || current.data()?.completed === true)
       throw new HttpsError("failed-precondition", "This item is no longer active.");
+    if (source.kind === "custom" && setupOnly)
+      throw new HttpsError("failed-precondition", "Review custom requirements in the customer's account after setup.");
     if (source.kind === "custom") {
       const accepted = Array.isArray(coverage.data()?.acceptedCustomIds)
         ? coverage.data()!.acceptedCustomIds : [];
@@ -704,7 +817,7 @@ export const saveManagedServiceDeadline = onCall({ region: "us-central1" }, asyn
         ...object(coverage.data()?.acceptedCustomDueDates), [itemKey.slice(7)]: nextDueDate },
         updatedAt: now, updatedBy: actor });
     }
-    tx.create(privateEventRef, { carrierId, actor, type: "date_updated", itemKey,
+    tx.create(privateEventRef, { carrierId, actor, type: setupOnly ? "setup_date_entered" : "date_updated", itemKey,
       itemLabel: currentItem.label, note,
       previousInputDate, inputDate, previousDueDate, nextDueDate, createdAt: now });
     tx.create(activityRef, { type: "date_updated", itemKey,
@@ -717,6 +830,7 @@ export const saveManagedServiceDeadline = onCall({ region: "us-central1" }, asyn
 export const setManagedCompanyApplicable = onCall({ region: "us-central1" }, async request => {
   const actor = owner(request);
   const carrierId = identifier(request.data?.carrierId);
+  const setupOnly = request.data?.setupOnly === true;
   const requirementId = identifier(request.data?.requirementId);
   if (!COMPANY_ITEMS.some(row => row[0] === requirementId))
     throw new HttpsError("invalid-argument", "Unknown Company requirement.");
@@ -728,18 +842,18 @@ export const setManagedCompanyApplicable = onCall({ region: "us-central1" }, asy
   const sourceRef = db.collection("carriers").doc(carrierId).collection("compliance").doc(requirementId);
   const workRef = db.collection("managedServiceWork").doc(carrierId).collection("items")
     .doc(Buffer.from("company:" + requirementId).toString("base64url"));
-  const eventRef = coverageRef.collection("events").doc();
+  const eventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId)
+    : coverageRef).collection("events").doc();
   return db.runTransaction(async tx => {
     const [coverage, source] = await Promise.all([tx.get(coverageRef), tx.get(sourceRef)]);
-    if (coverage.data()?.status !== "active" || object(coverage.data()?.areas).company !== true)
-      throw new HttpsError("failed-precondition", "Company management is not active.");
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, "company", setupOnly);
     if (sourceVersion(source) !== expectedVersion)
       throw new HttpsError("aborted", "This requirement changed. Refresh before updating it.");
     tx.set(sourceRef, { applicable: request.data.applicable, notified30: false,
       notified90: false, lastUpdated: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
     tx.delete(workRef);
     tx.create(eventRef, { carrierId, actor, itemKey: "company:" + requirementId,
-      type: request.data.applicable ? "requirement_reenabled" : "requirement_not_applicable",
+      type: setupOnly ? "setup_applicability_updated" : request.data.applicable ? "requirement_reenabled" : "requirement_not_applicable",
       createdAt: admin.firestore.FieldValue.serverTimestamp() });
     return { applicable: request.data.applicable };
   });
@@ -748,8 +862,9 @@ export const setManagedCompanyApplicable = onCall({ region: "us-central1" }, asy
 export const completeManagedCompanyRequirement = onCall({ region: "us-central1" }, async request => {
   const actor = owner(request);
   const carrierId = identifier(request.data?.carrierId);
+  const setupOnly = request.data?.setupOnly === true;
   const requirementId = identifier(request.data?.requirementId);
-  if (!["tax2290", "ucr", "ifta", "boc3", "ifta-quarterly"].includes(requirementId))
+  if (!["ucr", "ifta", "boc3", "ifta-quarterly"].includes(requirementId))
     throw new HttpsError("invalid-argument", "Use the applicable date or completion control for this requirement.");
   const note = typeof request.data?.note === "string" ? request.data.note.trim().slice(0, 500) : "";
   if (note.length < 8) throw new HttpsError("invalid-argument", "Record the document or source confirming completion.");
@@ -761,11 +876,11 @@ export const completeManagedCompanyRequirement = onCall({ region: "us-central1" 
   const sourceRef = db.collection("carriers").doc(carrierId).collection("compliance").doc(requirementId);
   const historyRef = db.collection("carriers").doc(carrierId).collection("complianceRecords")
     .doc(requirementId).collection("history").doc();
-  const eventRef = coverageRef.collection("events").doc();
+  const eventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId)
+    : coverageRef).collection("events").doc();
   return db.runTransaction(async tx => {
     const [coverage, source] = await Promise.all([tx.get(coverageRef), tx.get(sourceRef)]);
-    if (coverage.data()?.status !== "active" || object(coverage.data()?.areas).company !== true)
-      throw new HttpsError("failed-precondition", "Company management is not active.");
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, "company", setupOnly);
     if (sourceVersion(source) !== expectedVersion)
       throw new HttpsError("aborted", "The customer changed this requirement. Refresh before confirming completion.");
     const value = source.data() ?? {};
@@ -798,7 +913,7 @@ export const completeManagedCompanyRequirement = onCall({ region: "us-central1" 
       completedAt: now, completedByUserId: actor, completedByName: request.auth?.token.email || "Managed service owner",
       previousDueDate: due, previousEnteredDate, nextDueDate, note, file: null,
       source: "company", createdAt: now });
-    tx.create(eventRef, { carrierId, actor, type: "requirement_completed", itemKey: "company:" + requirementId,
+    tx.create(eventRef, { carrierId, actor, type: setupOnly ? "setup_requirement_completed" : "requirement_completed", itemKey: "company:" + requirementId,
       note, previousDueDate: due, nextDueDate, createdAt: now });
     return { nextDueDate };
   });
@@ -810,6 +925,7 @@ const DQ_BOOLEAN_FIELDS = ["employmentApplicationOnFile", "initialMvrOnFile", "r
 export const updateManagedDqCheck = onCall({ region: "us-central1" }, async request => {
   const actor = owner(request);
   const carrierId = identifier(request.data?.carrierId);
+  const setupOnly = request.data?.setupOnly === true;
   const driverId = identifier(request.data?.driverId);
   const field = identifier(request.data?.field);
   const isBoolean = DQ_BOOLEAN_FIELDS.includes(field);
@@ -824,12 +940,13 @@ export const updateManagedDqCheck = onCall({ region: "us-central1" }, async requ
   const db = admin.firestore();
   const coverageRef = db.collection("managedServiceCoverage").doc(carrierId);
   const driverRef = db.collection("carriers").doc(carrierId).collection("drivers").doc(driverId);
-  const eventRef = coverageRef.collection("events").doc();
+  const eventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId)
+    : coverageRef).collection("events").doc();
   return db.runTransaction(async tx => {
     const [coverage, driver] = await Promise.all([tx.get(coverageRef), tx.get(driverRef)]);
     const units = object(coverage.data()?.managedUnitIds);
-    if (coverage.data()?.status !== "active" || object(coverage.data()?.areas).drivers !== true
-      || (Array.isArray(units.driverIds) && !units.driverIds.includes(driverId)))
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, "drivers", setupOnly);
+    if (!setupOnly && Array.isArray(units.driverIds) && !units.driverIds.includes(driverId))
       throw new HttpsError("failed-precondition", "This driver is outside active managed coverage.");
     if (!driver.exists || driver.data()?.status === "inactive")
       throw new HttpsError("not-found", "This driver is no longer active.");
@@ -838,8 +955,136 @@ export const updateManagedDqCheck = onCall({ region: "us-central1" }, async requ
     const previous = driver.data()?.[field] ?? (isBoolean ? false : "missing");
     if (previous === value) return { saved: false };
     tx.update(driverRef, { [field]: value, lastUpdated: admin.firestore.FieldValue.serverTimestamp() });
-    tx.create(eventRef, { carrierId, actor, type: "dq_check_updated", itemKey: `driver:${driverId}:dq`,
+    tx.create(eventRef, { carrierId, actor, type: setupOnly ? "setup_dq_check_updated" : "dq_check_updated",
+      itemKey: `driver:${driverId}:dq`,
       field, previous, value, note, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    return { saved: true };
+  });
+});
+
+export const updateOwnerAnnual2290 = onCall({ region: "us-central1" }, async request => {
+  const actor = owner(request);
+  const carrierId = identifier(request.data?.carrierId);
+  const setupOnly = request.data?.setupOnly === true;
+  const action = request.data?.action;
+  if (action !== "review" && action !== "reopen")
+    throw new HttpsError("invalid-argument", "Choose a valid annual review action.");
+  const note = typeof request.data?.note === "string" ? request.data.note.trim().slice(0, 500) : "";
+  if (note.length < 8) throw new HttpsError("invalid-argument", "Enter the source or reason for this annual review update.");
+  const expectedVersion = checkedVersion(request.data?.sourceVersion);
+  const period = annual2290Period(today());
+  const db = admin.firestore();
+  const coverageRef = db.collection("managedServiceCoverage").doc(carrierId);
+  const annualRef = db.collection("carriers").doc(carrierId).collection("compliance").doc("form2290Annual");
+  const eventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId) : coverageRef)
+    .collection("events").doc();
+  return db.runTransaction(async tx => {
+    const [coverage, annual] = await Promise.all([tx.get(coverageRef), tx.get(annualRef)]);
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, "company", setupOnly);
+    if (sourceVersion(annual) !== expectedVersion)
+      throw new HttpsError("aborted", "The customer changed this annual review. Refresh before updating it.");
+    const data = annual.data() as Annual2290Record | undefined;
+    if (data?.enabled !== true) throw new HttpsError("failed-precondition", "The customer turned off the annual reminder.");
+    const reviewedPeriods = { ...(data.reviewedPeriods || {}) };
+    if (action === "review") reviewedPeriods[period] = { reviewedOn: today(), note };
+    else delete reviewedPeriods[period];
+    tx.set(annualRef, { reviewedPeriods, lastUpdated: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    tx.create(eventRef, { carrierId, actor, itemKey: "company:form2290Annual", period, note,
+      type: action === "review" ? "annual_form2290_reviewed" : "annual_form2290_reopened",
+      createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    return { saved: true };
+  });
+});
+
+export const updateOwnerForm2290 = onCall({ region: "us-central1" }, async request => {
+  const actor = owner(request);
+  const carrierId = identifier(request.data?.carrierId);
+  const vehicleId = identifier(request.data?.vehicleId);
+  const setupOnly = request.data?.setupOnly === true;
+  const period = String(request.data?.period || "");
+  if (!/^\d{4}$/.test(period) || period > form2290Period(today()))
+    throw new HttpsError("invalid-argument", "Refresh to review a valid Form 2290 tax year.");
+  const expectedVersion = checkedVersion(request.data?.sourceVersion);
+  const note = typeof request.data?.note === "string" ? request.data.note.trim().slice(0, 500) : "";
+  if (note.length < 8) throw new HttpsError("invalid-argument", "Record the source for this Form 2290 review.");
+  const raw = object(request.data?.review);
+  const weight = raw.weight;
+  const use = raw.use;
+  const filing = raw.filing;
+  const vehicleSituation = raw.vehicleSituation === undefined ? "unknown" : raw.vehicleSituation;
+  const suspensionMileage = raw.suspensionMileage;
+  if (!["unknown", "below_55000", "at_least_55000"].includes(String(weight)) ||
+      !["unknown", "not_used", "used"].includes(String(use)) ||
+      !["unknown", "already_july", "added_this_year", "owned_used_later"].includes(String(vehicleSituation)) ||
+      !["unknown", "not_filed", "filed_paid", "filed_suspended"].includes(String(filing)))
+    throw new HttpsError("invalid-argument", "Choose a valid Form 2290 answer.");
+  if (filing === "filed_suspended" && !["unknown", "within_limit", "exceeded"].includes(String(suspensionMileage)))
+    throw new HttpsError("invalid-argument", "Choose a valid suspended-vehicle mileage answer.");
+  const firstUseMonth = typeof raw.firstUseMonth === "string" ? raw.firstUseMonth : "";
+  if (weight === "at_least_55000" && use === "used" && firstUseMonth &&
+      (!/^\d{4}-(0[1-9]|1[0-2])$/.test(firstUseMonth) ||
+       form2290Period(firstUseMonth + "-01") !== period ||
+       firstUseMonth > today().slice(0, 7) ||
+       vehicleSituation === "already_july" && firstUseMonth !== `${period}-07` ||
+       vehicleSituation === "owned_used_later" && firstUseMonth === `${period}-07`))
+    throw new HttpsError("invalid-argument", "Check the truck situation and first-use month.");
+  if (weight === "at_least_55000" && use === "used" && String(filing).startsWith("filed_") && !firstUseMonth)
+    throw new HttpsError("invalid-argument", "Enter the first-use month before recording this filing.");
+  const filedOn = date(raw.filedOn);
+  const verifiedDueDate = date(raw.verifiedDueDate);
+  if (weight === "at_least_55000" && use === "used" && firstUseMonth &&
+      !String(filing).startsWith("filed_") && !form2290Due(period, firstUseMonth) && !verifiedDueDate)
+    throw new HttpsError("invalid-argument", "Enter the deadline confirmed from the current IRS instructions.");
+  if (weight === "at_least_55000" && use === "used" && String(filing).startsWith("filed_") && !filedOn)
+    throw new HttpsError("invalid-argument", "Enter the filing date.");
+  if (String(filing).startsWith("filed_") && filedOn && filedOn > today())
+    throw new HttpsError("invalid-argument", "The filing date cannot be in the future.");
+  const taxableGrossWeightLbs = typeof raw.taxableGrossWeightLbs === "number"
+    && Number.isInteger(raw.taxableGrossWeightLbs) && raw.taxableGrossWeightLbs > 0
+    ? raw.taxableGrossWeightLbs : null;
+  if (taxableGrossWeightLbs && (weight === "below_55000") !== (taxableGrossWeightLbs < 55000)
+    && weight !== "unknown")
+    throw new HttpsError("invalid-argument", "Weight and selection disagree.");
+  const qualifies = weight === "at_least_55000" && use === "used";
+  const normalizedFiling = qualifies ? filing : "unknown";
+  const review = { weight, use: weight === "at_least_55000" ? use : "unknown",
+    vehicleSituation: qualifies ? vehicleSituation : "unknown",
+    filing: normalizedFiling, taxableGrossWeightLbs,
+    suspensionMileage: normalizedFiling === "filed_suspended" ? suspensionMileage : null,
+    verifiedDueDate: qualifies ? verifiedDueDate : null,
+    firstUseMonth: qualifies ? firstUseMonth : "",
+    filedOn: String(normalizedFiling).startsWith("filed_") ? filedOn : null,
+    proofReference: String(normalizedFiling).startsWith("filed_")
+      ? (typeof raw.proofReference === "string" ? raw.proofReference.trim().slice(0, 200) : "") : "" };
+  const db = admin.firestore();
+  const vehicleRef = db.collection("carriers").doc(carrierId).collection("vehicles").doc(vehicleId);
+  const coverageRef = db.collection("managedServiceCoverage").doc(carrierId);
+  const eventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId) : coverageRef)
+    .collection("events").doc();
+  return db.runTransaction(async tx => {
+    const [vehicle, coverage] = await Promise.all([tx.get(vehicleRef), tx.get(coverageRef)]);
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, "company", setupOnly);
+    if (!vehicle.exists || vehicle.data()?.type !== "truck" || vehicle.data()?.status === "inactive")
+      throw new HttpsError("failed-precondition", "The truck is no longer active.");
+    if (coverage.data()?.servicePlanVersion === 2 &&
+        !form2290InOwnerScope(vehicleId, object(coverage.data()?.managedUnitIds).vehicleIds, setupOnly))
+      throw new HttpsError("failed-precondition", "Review and include this truck in support before editing its Form 2290 record.");
+    if (String(normalizedFiling).startsWith("filed_") && !String(vehicle.data()?.vin || "").trim())
+      throw new HttpsError("failed-precondition", "Enter the truck VIN before recording its Schedule 1.");
+    if (period !== form2290Period(today()) &&
+        Number(period) !== Number(form2290Period(today())) - 1 &&
+        !object(vehicle.data()?.form2290Periods)[period])
+      throw new HttpsError("failed-precondition", "This older tax year has no review to update.");
+    if (sourceVersion(vehicle) !== expectedVersion)
+      throw new HttpsError("aborted", "The customer changed this truck. Refresh before saving.");
+    const value = { ...review, reviewedVin: String(normalizedFiling).startsWith("filed_") ? vehicle.data()?.vin : null };
+    tx.update(vehicleRef, { form2290Periods: { ...object(vehicle.data()?.form2290Periods), [period]: value },
+      lastUpdated: admin.firestore.FieldValue.serverTimestamp() });
+    tx.create(eventRef, { carrierId, actor, itemKey: `fleet:${vehicleId}:2290:${period}`,
+      type: setupOnly ? "setup_form2290_reviewed" : "form2290_reviewed", note,
+      period, previousReview: object(vehicle.data()?.form2290Periods)[period] ?? null,
+      review: value,
+      createdAt: admin.firestore.FieldValue.serverTimestamp() });
     return { saved: true };
   });
 });
@@ -902,6 +1147,7 @@ export const acceptManagedCustomRequirement = onCall({ region: "us-central1" }, 
     const [coverage, custom] = await Promise.all([tx.get(coverageRef), tx.get(customRef)]);
     if (coverage.data()?.status !== "active" || object(coverage.data()?.areas).company !== true || !custom.exists)
       throw new HttpsError("failed-precondition", "Active managed Company coverage and an active custom item are required.");
+    requireRecordEditAllowed(coverage.data() ?? {});
     const value = custom.data() ?? {};
     if (value.active === false || value.completed === true || !date(value.dueDate) || value.scheduleType !== "fixed")
       throw new HttpsError("failed-precondition", "Use a verified active filing due date, not a period-end preset.");
@@ -946,6 +1192,8 @@ export const enrollApprovedManagedUnit = onCall(
     const billingRef = db.collection("managedServiceBilling").doc(carrierId);
     const unitRef = db.collection("carriers").doc(carrierId).collection(collectionId).doc(unitId);
     const [coverage, billing, unit] = await Promise.all([coverageRef.get(), billingRef.get(), unitRef.get()]);
+    if (coverage.data()?.servicePlanVersion === 2)
+      throw new HttpsError("failed-precondition", "This company uses driver-tier pricing. Refresh the owner page and include the reviewed unit without a per-unit billing change.");
     const area = collectionId === "drivers" ? "drivers" : "fleet";
     const units = object(coverage.data()?.managedUnitIds);
     const field = collectionId === "drivers" ? "driverIds" : "vehicleIds";
@@ -1040,6 +1288,8 @@ export const removeInactiveManagedUnit = onCall(
     const field = collectionId === "drivers" ? "driverIds" : "vehicleIds";
     const area = collectionId === "drivers" ? "drivers" : "fleet";
     const [coverage, billing, unit] = await Promise.all([coverageRef.get(), billingRef.get(), unitRef.get()]);
+    if (coverage.data()?.servicePlanVersion === 2)
+      throw new HttpsError("failed-precondition", "This company uses driver-tier pricing. Refresh the owner page and confirm the inactive unit without a per-unit billing change.");
     const enrolled = object(coverage.data()?.managedUnitIds)[field];
     if (coverage.data()?.status !== "active" || object(coverage.data()?.areas)[area] !== true ||
         !Array.isArray(enrolled) || !unit.exists)
@@ -1135,6 +1385,18 @@ export const signalManagedItemChange = onDocumentWritten(
         db.collection("managedServiceRequests").doc(carrierId).get(),
       ]);
       const enrolled = object(coverage.data()?.managedUnitIds)[collectionId === "drivers" ? "driverIds" : "vehicleIds"];
+      if (coverage.data()?.servicePlanVersion === 2) {
+        if (coverage.data()?.status === "active" && Array.isArray(enrolled) && enrolled.includes(docId) &&
+            carrier.exists && carrier.data()?.deletingAccount !== true) {
+          const kind = collectionId === "drivers" ? "driver" : before.type === "trailer" ? "trailer" : "truck";
+          const company = String(carrier.data()?.companyName || "Company").slice(0, 150);
+          const digest = createHash("sha256").update(event.id).digest("hex").slice(0, 24);
+          await queueOwnerEmail(db, `service_plan_v2_removed_unit_${carrierId}_${docId}_${digest}`,
+            `Review inactive ${kind}: ${company}`,
+            `${company} marked a covered ${kind} inactive. Review the roster change in the owner work queue. No per-unit managed charge applies. If it is a driver, verify the next driver tier. Account: ${carrierId}`);
+        }
+        return;
+      }
       if (coverage.data()?.status === "active" && Array.isArray(enrolled) && enrolled.includes(docId) &&
           carrier.exists && carrier.data()?.deletingAccount !== true) {
         const kind = collectionId === "drivers" ? "driver" : before.type === "trailer" ? "trailer" : "truck";
@@ -1156,6 +1418,17 @@ export const signalManagedItemChange = onDocumentWritten(
       db.collection("managedServiceRequests").doc(carrierId).get(),
     ]);
     if (coverage.data()?.status !== "active" || !carrier.exists || carrier.data()?.deletingAccount === true) return;
+    if (coverage.data()?.servicePlanVersion === 2) {
+      const enrolled = object(coverage.data()?.managedUnitIds)[collectionId === "drivers" ? "driverIds" : "vehicleIds"];
+      if (Array.isArray(enrolled) && enrolled.includes(docId)) return;
+      const kind = collectionId === "drivers" ? "driver" : after.type === "trailer" ? "trailer" : "truck";
+      const company = String(carrier.data()?.companyName || "Company").slice(0, 150);
+      const digest = createHash("sha256").update(event.id).digest("hex").slice(0, 24);
+      await queueOwnerEmail(db, `service_plan_v2_new_unit_${carrierId}_${docId}_${digest}`,
+        `Review new ${kind}: ${company}`,
+        `${company} added an active ${kind}. Review its details and dates in the owner work queue, then include it in their selected support. No per-unit managed charge applies. If it is a driver, verify the next driver tier. Account: ${carrierId}`);
+      return;
+    }
     const managedUnits = object(coverage.data()?.managedUnitIds);
     const enrolled = collectionId === "drivers" ? managedUnits.driverIds : managedUnits.vehicleIds;
     if (Array.isArray(enrolled) && enrolled.includes(docId)) return;
@@ -1188,6 +1461,11 @@ export const removeManagedServiceOnCarrierDeletion = onDocumentDeleted(
       db.recursiveDelete(db.collection("managedServiceRequests").doc(carrierId)),
       db.recursiveDelete(db.collection("managedServiceQuotes").doc(carrierId)),
       db.collection("managedServiceBilling").doc(carrierId).delete(),
+      db.recursiveDelete(db.collection("servicePlanQuotesV2").doc(carrierId)),
+      db.collection("servicePlanBillingV2").doc(carrierId).delete(),
+      db.collection("serviceSetupV2").doc(carrierId).delete(),
+      db.collection("serviceSetupCheckoutV2").doc(carrierId).delete(),
+      db.collection("servicePlanTierOperationsV2").doc(carrierId).delete(),
       db.recursiveDelete(db.collection("managedServiceActivity").doc(carrierId)),
       db.collection("managedServiceSignals").doc(carrierId).delete(),
     ]);

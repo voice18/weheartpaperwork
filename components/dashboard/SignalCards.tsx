@@ -4,8 +4,9 @@ type Props = {
   overdueCount: number;
   soonCount: number;
   upcomingCount: number;
-  filter: "od" | "sn" | "up" | null;
-  setFilter: (value: "od" | "sn" | "up" | null) => void;
+  needsInfoCount: number;
+  filter: "od" | "sn" | "up" | "info" | null;
+  setFilter: (value: "od" | "sn" | "up" | "info" | null) => void;
 };
 
 type CardProps = {
@@ -55,6 +56,7 @@ export default function SignalCards({
   overdueCount,
   soonCount,
   upcomingCount,
+  needsInfoCount,
   filter,
   setFilter,
 }: Props) {
@@ -85,6 +87,14 @@ export default function SignalCards({
         bg="#E6F1FB"
         active={filter === "up"}
         onPress={() => setFilter(filter === "up" ? null : "up")}
+      />
+      <Card
+        count={needsInfoCount}
+        label="Needs info"
+        color="#6B4A16"
+        bg="#F5EEE2"
+        active={filter === "info"}
+        onPress={() => setFilter(filter === "info" ? null : "info")}
       />
     </View>
   );

@@ -431,6 +431,57 @@ export const withdrawManagedServiceQuote = onCall({ region: "us-central1", secre
   return { status: "withdrawn" };
 });
 
+export const closeUnpaidManagedServiceQuote = onCall({ region: "us-central1", secrets: [stripeSecretKey] }, async request => {
+  requireOwner(request.auth);
+  const id = carrierId(request.data?.carrierId);
+  const note = typeof request.data?.note === "string" ? request.data.note.trim() : "";
+  if (note.length < 3 || note.length > 500)
+    throw new HttpsError("invalid-argument", "Add a short reason for closing the unpaid quote.");
+  const db = admin.firestore();
+  const quoteRef = db.collection("managedServiceQuotes").doc(id);
+  const requestRef = db.collection("managedServiceRequests").doc(id);
+  const [quote, serviceRequest, carrier] = await Promise.all([
+    quoteRef.get(), requestRef.get(), db.collection("carriers").doc(id).get(),
+  ]);
+  if (!carrier.exists || !quote.exists || !serviceRequest.exists ||
+      !["quoted", "accepted"].includes(String(quote.data()?.status)) ||
+      !["quoted", "accepted"].includes(String(serviceRequest.data()?.status)) ||
+      quote.data()?.requestRevision !== serviceRequest.data()?.revision)
+    throw new HttpsError("failed-precondition", "This unpaid quote is no longer open. Refresh requests.");
+  if (quote.data()?.checkoutCreationAt?.toMillis?.() > Date.now() - 2 * 60 * 1000)
+    throw new HttpsError("aborted", "Checkout is opening. Try again shortly.");
+  const stripe = new Stripe(stripeSecretKey.value());
+  const sessionId = quote.data()?.checkoutSessionId;
+  if (typeof sessionId === "string") {
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.status === "complete")
+      throw new HttpsError("failed-precondition", "Checkout completed. Review payment before closing this request.");
+    if (session.status === "open") await stripe.checkout.sessions.expire(sessionId);
+  }
+  const customerId = carrier.data()?.billing?.stripeCustomerId;
+  if (typeof customerId === "string") {
+    const open = await stripe.checkout.sessions.list({ customer: customerId, status: "open", limit: 100 });
+    for (const session of open.data.filter(item => item.metadata?.serviceKind === "managed" && item.metadata.quoteId === quote.data()?.quoteId))
+      await stripe.checkout.sessions.expire(session.id);
+  }
+  await db.runTransaction(async tx => {
+    const [latestQuote, latestRequest] = await Promise.all([tx.get(quoteRef), tx.get(requestRef)]);
+    if (latestQuote.data()?.quoteId !== quote.data()?.quoteId ||
+        latestQuote.data()?.requestRevision !== latestRequest.data()?.revision ||
+        !["quoted", "accepted"].includes(String(latestQuote.data()?.status)) ||
+        !["quoted", "accepted"].includes(String(latestRequest.data()?.status)) ||
+        latestQuote.data()?.checkoutCreationAt?.toMillis?.() > Date.now() - 2 * 60 * 1000)
+      throw new HttpsError("aborted", "Quote changed while closing. Refresh requests.");
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(quoteRef, { status: "closed", closedAt: now, closedBy: request.auth!.uid });
+    tx.update(requestRef, { status: "closed", revision: Number(latestRequest.data()?.revision || 0) + 1,
+      updatedAt: now });
+    tx.create(requestRef.collection("events").doc(), { type: "unpaid_quote_closed",
+      quoteId: quote.data()?.quoteId, actor: request.auth!.uid, note, createdAt: now });
+  });
+  return { status: "closed" };
+});
+
 export async function handleManagedCheckout(db: FirebaseFirestore.Firestore, stripe: Stripe,
   session: Stripe.Checkout.Session): Promise<void> {
   const id = session.metadata?.carrierId;

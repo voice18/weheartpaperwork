@@ -17,7 +17,7 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import { router } from "expo-router";
-import { signOut } from "firebase/auth";
+import { onAuthStateChanged, signOut } from "firebase/auth";
 import * as Linking from "expo-linking";
 import { httpsCallable } from "firebase/functions";
 
@@ -26,6 +26,7 @@ import {
   db,
   functions,
   isStaging,
+  servicePlansV2Enabled,
 } from "../../lib/firebase";
 
 export default function SubscriptionRequiredScreen() {
@@ -40,6 +41,7 @@ export default function SubscriptionRequiredScreen() {
 
   const [isBillingLoading, setIsBillingLoading] =
   useState(true);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [hasRequestedBillingRefresh, setHasRequestedBillingRefresh] =
     useState(false);
   useEffect(() => {
@@ -54,24 +56,22 @@ export default function SubscriptionRequiredScreen() {
   }, []);
 
 useEffect(() => {
-  const user = auth.currentUser;
+  const unsubscribe = onAuthStateChanged(auth, user => {
+    setAccountEmail(user?.email ?? null);
+    if (!user || hasRequestedBillingRefresh) return;
+    setHasRequestedBillingRefresh(true);
 
-  if (!user || hasRequestedBillingRefresh) {
-    return;
-  }
+    const refreshBillingStatus = httpsCallable<
+      Record<string, never>,
+      { repaired: boolean; status?: string; reason?: string }
+    >(functions, "refreshBillingStatus");
 
-  setHasRequestedBillingRefresh(true);
-
-  const refreshBillingStatus = httpsCallable<
-    Record<string, never>,
-    { repaired: boolean; status?: string; reason?: string }
-  >(functions, "refreshBillingStatus");
-
-  void refreshBillingStatus({}).catch((error) => {
-    // The Firestore listener below remains the source of truth for routing.
-    // A refresh failure must not prevent a customer from restarting checkout.
-    console.error("Unable to refresh billing status:", error);
+    void refreshBillingStatus({}).catch((error) => {
+      // The Firestore listener below remains the source of truth for routing.
+      console.error("Unable to refresh billing status:", error);
+    });
   });
+  return unsubscribe;
 }, [hasRequestedBillingRefresh]);
 
 useEffect(() => {
@@ -117,6 +117,7 @@ useEffect(() => {
       unsubscribeCarrier = onSnapshot(
         carrierRef,
         (carrierSnapshot) => {
+          if (carrierSnapshot.metadata.fromCache) return;
           const billing =
             carrierSnapshot.data()?.billing;
 
@@ -126,6 +127,7 @@ useEffect(() => {
               : null;
 
           if (
+            currentBillingStatus === "free" ||
             currentBillingStatus === "trialing" ||
             currentBillingStatus === "active"
           ) {
@@ -169,7 +171,7 @@ useEffect(() => {
     unsubscribeUser();
     unsubscribeCarrier?.();
   };
-}, []);
+}, [accountEmail]);
 
     const isPastDue =
   billingStatus === "past_due" ||
@@ -365,6 +367,10 @@ const billingNote = hasUsedTrial
               COMPLIANCE DASHBOARD
             </Text>
 
+            {accountEmail ? (
+              <Text style={styles.billingNote}>Signed in as {accountEmail}</Text>
+            ) : null}
+
             <Text style={styles.planTitle}>
             {planTitle}
           </Text>
@@ -421,7 +427,7 @@ const billingNote = hasUsedTrial
               <Text style={styles.planLabel}>ACCOUNT ACCESS</Text>
               <Text style={styles.planTitle}>This account does not currently have access.</Text>
               <Text style={styles.planDescription}>
-                This companion app uses the account you set up at weheartpaperwork.com. Access requires completed company setup and an active trial or subscription on that account. Downloading the app alone does not activate access. If your company already has access, confirm that you signed in with the same email you use on the website. For help, contact support.
+                {isStaging ? "This staging account needs completed company setup and a plan choice. The Free app needs no card. Sign in with the same email you used on the staging website. For help, contact support." : servicePlansV2Enabled ? "Complete company setup at weheartpaperwork.com and choose the Free app, then sign in here with the same email. Paid help is optional. For an older paid account, check that you used the same email as the website." : "This companion app uses the account you set up at weheartpaperwork.com. Access requires completed company setup and an active trial or subscription on that account. Downloading the app alone does not activate access. If your company already has access, confirm that you signed in with the same email you use on the website. For help, contact support."}
               </Text>
               <TouchableOpacity
                 accessibilityRole="link"

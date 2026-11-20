@@ -11,6 +11,9 @@ import { complianceAddDays, complianceAddYears, complianceDaysFrom, complianceTo
 
 
 export const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+// Both the customer Company tab and owner Company workspace use this order.
+export const COMPANY_REQUIREMENT_ORDER = ["mcs150", "tax2290", "fmcsa-portal", "ucr",
+  "ifta", "ifta-quarterly", "irp", "insurance", "drug", "boc3"] as const;
 export const MONTH_MAP: Record<string, number> = {"1":0,"2":1,"3":2,"4":3,"5":4,"6":5,"7":6,"8":7,"9":8,"0":9};
 
 export function localDateString(date = new Date()): string { return complianceToday(date); }
@@ -185,7 +188,6 @@ export function buildReqs(
   const c  = compliance;
   const ud = calcUsdotDue(usdotNumber);
   const currentYear = Number(complianceToday().slice(0, 4));
-  const tax2290DefaultDue = `${currentYear}-08-31`;
   const yearEndDefaultDue = `${currentYear}-12-31`;
   const iftaQuarterlyDefaultDue = nextIftaQuarterDue();
 
@@ -208,35 +210,10 @@ const isApplicable = (
 ): boolean =>
   r(id).applicable !== false;
 
-  return [ 
+  const requirements: Requirement[] = [
     { id:"mcs150",       n:"MCS-150 / USDOT biennial update",            f:"Changes within 30 days · biennial",        due: r("mcs150").dueDate || ud,                                             de:true, dateMode: "fixed-user-date",  dl: "Next MCS-150 due date",  crit:true, attentionDays: 30,
       notes:"Update your FMCSA registration within 30 days whenever company information changes. A biennial update is also required every 2 years on your USDOT-number schedule. An MCS-150 update filed within 12 months before the scheduled biennial due date satisfies that biennial cycle.",
       cons:"Failure can deactivate your USDOT number and halt all operations.", act:"Open MCS-150 walkthrough", lnk:"https://weheartpaperwork.com/how-to/update-mcs-150-motus", completed: r("mcs150").completed, applicable:isApplicable("mcs150"), canBeNotApplicable: true, },
-    {
-      id: "tax2290",
-      n: "2290 heavy vehicle use tax",
-      f: "Annual · July-use fleet",
-      due:
-        r("tax2290").dueDate ||
-        tax2290DefaultDue,
-      de: false,
-      dateMode: "fixed-calendar",
-      attentionDays: 30,
-      notes:
-        "For taxable vehicles first used on public highways in July, Form 2290 is generally due August 31. If an additional taxable vehicle is first used later in the tax period, a separate Form 2290 is generally due by the last day of the following month, with tax prorated for the remaining tax period.",
-      cons:
-        "Missing or late Form 2290 filing can result in IRS penalties and leave you without current proof of Heavy Vehicle Use Tax payment.",
-
-      act: "Open Form 2290 walkthrough",
-      lnk:
-        "https://weheartpaperwork.com/how-to/file-form-2290",
-
-      completed:
-        r("tax2290").completed,
-      applicable:
-        isApplicable("tax2290"),
-      canBeNotApplicable: true,
-      },
     {
         id: "fmcsa-portal",
         n: "FMCSA Portal account access",
@@ -308,6 +285,9 @@ const isApplicable = (
       canBeNotApplicable: true,
     },
   ];
+  return requirements.sort((a, b) =>
+    COMPANY_REQUIREMENT_ORDER.indexOf(a.id as typeof COMPANY_REQUIREMENT_ORDER[number])
+    - COMPANY_REQUIREMENT_ORDER.indexOf(b.id as typeof COMPANY_REQUIREMENT_ORDER[number]));
 }
 
 // ── Urgency classifier ────────────────────────────────────────────────────────
@@ -338,12 +318,12 @@ export function urgency(r: UrgencyRequirement): UrgencyLevel {
     const periodDaysRemaining = daysFrom(r.filingPeriodEnd);
     if (periodDaysRemaining === null) return "unk";
     if (periodDaysRemaining < 0) return "sn";
-    return periodDaysRemaining <= (r.attentionDays ?? 5) ? "sn" : "ok";
+    if (periodDaysRemaining <= (r.attentionDays ?? 5)) return "sn";
+    return daysRemaining <= 90 ? "up" : "ok";
   }
 
   const attentionWindow = r.attentionDays ?? 30;
 
   if (daysRemaining <= attentionWindow) return "sn";
-
-  return "ok";
+  return daysRemaining <= 90 ? "up" : "ok";
 }

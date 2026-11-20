@@ -38,7 +38,8 @@
       "autoIncrement": true,
       "channel": "production",
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production"
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "EXPO_PUBLIC_SERVICE_PLANS_V2_ENABLED": "true"
       }
     }
   },
@@ -56,6 +57,9 @@
       }
     },
     "production": {
+      "ios": {
+        "ascAppId": "6797716760"
+      },
       "android": {
         "track": "production",
         "releaseStatus": "completed"

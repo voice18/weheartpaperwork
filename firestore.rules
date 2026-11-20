@@ -20,7 +20,8 @@ service cloud.firestore {
       let path = /databases/$(database)/documents/managedServiceCoverage/$(carrierId);
       return !exists(path)
         || get(path).data.get("status", "") != "active"
-        || !(unitId in get(path).data.get("managedUnitIds", {}).get(field, []));
+        || (get(path).data.get("servicePlanVersion", 1) != 2
+          && !(unitId in get(path).data.get("managedUnitIds", {}).get(field, [])));
     }
 
     function allowedCarrierCreate() {

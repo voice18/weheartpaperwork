@@ -26,7 +26,7 @@ test("company default dates come from the same calendar rules", () => {
   assert.equal(complianceUsdotDue("1234551", "2026-11-12"), "2027-01-31");
   assert.equal(complianceUsdotDue("1234560", "2026-11-12"), "2026-10-31");
   assert.equal(complianceNextIftaQuarterDue("2026-11-12"), "2027-01-31");
-  assert.equal(complianceFixedCalendarDue("tax2290", "2026-11-12"), "2026-08-31");
+  assert.equal(complianceFixedCalendarDue("tax2290", "2026-11-12"), null);
   assert.equal(complianceFixedCalendarDue("ifta", "2026-11-12"), "2026-12-31");
   assert.equal(complianceIftaQuarterEnd("2027-01-31"), "2026-12-31");
   assert.equal(complianceFollowingIftaQuarterDue("2027-01-31"), "2027-04-30");

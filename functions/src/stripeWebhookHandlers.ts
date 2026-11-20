@@ -207,6 +207,9 @@ export async function syncSubscriptionToCarrier(
     const current = await transaction.get(carrierRef);
     if (!current.exists || current.data()?.deletingAccount) return;
     const billing = current.data()?.billing ?? {};
+    // Free tracking is an explicit plan choice. A late event from a former
+    // app subscription must not replace it with a canceled billing status.
+    if (billing.freeStartedAt) return;
     if (billing.stripeSubscriptionId && billing.stripeSubscriptionId !== subscription.id) {
       // A delayed deletion of an old subscription must not disable a newly
       // reactivated subscription. Compare creation time for other replacements.

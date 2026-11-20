@@ -69,6 +69,5 @@ export function complianceIftaQuarterEnd(due: string): string | null {
 
 export function complianceFixedCalendarDue(id: string, current = complianceToday()): string | null {
   const year = current.slice(0, 4);
-  return id === "tax2290" ? `${year}-08-31`
-    : id === "ucr" || id === "ifta" ? `${year}-12-31` : null;
+  return id === "ucr" || id === "ifta" ? `${year}-12-31` : null;
 }

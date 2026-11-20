@@ -3,6 +3,7 @@ import {
   Text,
 } from "react-native";
 import RequirementRow from "./RequirementRow";
+import type { ReactNode } from "react";
 
 export default function CompanyRequirements({
   items,
@@ -11,7 +12,8 @@ export default function CompanyRequirements({
   onUndo,
   onSetUsdot,
   onSetApplicable,
-}: any) {
+  form2290Card,
+}: { items: any[]; onSave: any; onComplete: any; onUndo: any; onSetUsdot: any; onSetApplicable: any; form2290Card?: ReactNode }) {
   if (items.length === 0) {
     return (
       <View
@@ -48,8 +50,7 @@ export default function CompanyRequirements({
   return (
     <View>
       {items.map((r: any) => (
-        <RequirementRow
-          key={r.id}
+        <View key={r.id}><RequirementRow
           r={r}
           onSave={onSave}
           onComplete={onComplete}
@@ -58,7 +59,7 @@ export default function CompanyRequirements({
           onSetApplicable={
             onSetApplicable
           }
-        />
+        />{r.id === "mcs150" && form2290Card}</View>
       ))}
     </View>
   );
