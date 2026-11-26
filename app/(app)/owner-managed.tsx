@@ -830,7 +830,7 @@ export default function OwnerManaged() {
     <Text style={styles.help}>A private work queue across the companies you support. New Assisted and Managed quotes and setup are in the plan list; this page also shows deadline work and earlier managed requests.</Text>
     {servicePlansV2Enabled && <Button label="Open Assisted and Managed plan requests" subtle
       onPress={() => router.push("/(app)/owner-service-plans" as any)} />}
-    <View style={styles.warning}><Text style={styles.warningText}>Start coverage only after payment is confirmed. Staging checkout requires Stripe test mode.</Text></View>
+    <View style={styles.warning}><Text style={styles.warningText}>Start coverage only after payment is confirmed.</Text></View>
     {!!message && <View style={styles.message}><Text style={styles.messageText}>{message}</Text></View>}
     <View style={styles.card}>
       <View style={styles.row}><Text style={styles.section}>{servicePlansV2Enabled ? `Earlier managed requests (${requests.length})` : "Customer requests"}</Text>
