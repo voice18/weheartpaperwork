@@ -18,7 +18,7 @@ const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 export default function ServicePlanPage() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ plan?: string; checkout?: string; setup?: string }>();
+  const params = useLocalSearchParams<{ plan?: string; checkout?: string; setup?: string; from?: string }>();
   const [plan, setPlan] = useState<Plan>(params.plan === "assisted" ? "assisted" : "managed");
   const [dqFiles, setDqFiles] = useState("0");
   const [driverNames, setDriverNames] = useState("");
@@ -138,9 +138,13 @@ export default function ServicePlanPage() {
   const paid = billing && ["active", "trialing", "past_due"].includes(billing.status || "");
   const planName = quote?.plan === "assisted" ? "Assisted Tracking" : "Managed Support";
   const serviceStarted = billing?.setupStatus === "complete";
+  const canReturnToChoice = !paid && params.checkout !== "success" && params.from === "choice";
+  const canReturnToSettings = !paid && params.checkout !== "success" && params.from === "settings";
+  const backTarget = canReturnToChoice ? "/(app)/service-choice" : canReturnToSettings ? "/(app)/settings" : "/(app)/dashboard";
+  const backLabel = canReturnToChoice ? "‹ Plan choices" : canReturnToSettings ? "‹ Settings" : "‹ Dashboard";
   return <ScrollView contentContainerStyle={styles.page}>
     <View style={styles.card}>
-      <Pressable onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.link}>‹ Dashboard</Text></Pressable>
+      <Pressable onPress={() => router.replace(backTarget as any)}><Text style={styles.link}>{backLabel}</Text></Pressable>
       <Text style={styles.title}>{paid ? billing?.status === "past_due" ? "Payment needs attention"
         : serviceStarted ? `${planName} is active` : "Thank you — your setup is underway"
         : params.checkout === "success" ? checkoutCheckComplete ? "Payment needs a closer look" : "Confirming your payment"
@@ -190,6 +194,7 @@ export default function ServicePlanPage() {
         <Text style={styles.body}>You listed {quote.activeDrivers} active drivers. Accounts above ten drivers need a custom monthly quote. No payment or service has started. Refresh here after we contact you with the exact price.</Text>
         {Platform.OS === "web" && <Pressable style={styles.secondary} onPress={withdraw} disabled={working}><Text style={styles.link}>Edit this request</Text></Pressable>}
       </> : (quote?.status === "quoted" || quote?.status === "accepted") && quote.price ? <>
+        {params.checkout === "cancel" && <Text style={styles.notice}>Checkout was canceled. No payment was taken. Your free app is unchanged. You can try again or change this quote.</Text>}
         <Text style={styles.heading}>Your written quote · {quote.plan === "assisted" ? "Assisted Tracking" : "Managed Support"}</Text>
         <Text style={styles.body}>{quote.scope}</Text>
         <Text style={styles.body}>Quoted active drivers: {quote.activeDrivers} · Tier: {quote.price.band}</Text>

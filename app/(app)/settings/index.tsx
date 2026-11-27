@@ -1504,11 +1504,11 @@ const trialEndLabel = (() => {
           </>}
           {Platform.OS === "web" && <SettingsRow label="Assisted Tracking or Managed Support"
             value="Review your plan, quote, and setup"
-            onPress={() => router.push("/(app)/service-plan" as any)} />}
+            onPress={() => router.push({ pathname: "/(app)/service-plan" as any, params: { from: "settings" } })} />}
           {Platform.OS === "web" && managedBilling?.servicePlanVersion !== 2 && <SettingsRow label="Optional account setup"
             value="A one-time $99 service · no monthly app charge"
             showDivider={false}
-            onPress={() => router.push("/(app)/service-plan" as any)} />}
+            onPress={() => router.push({ pathname: "/(app)/service-plan" as any, params: { from: "settings", setup: "offer" } })} />}
         </View>
       </>}
 

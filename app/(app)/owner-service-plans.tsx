@@ -217,7 +217,7 @@ export default function OwnerServicePlansPage() {
   if (!servicePlansV2Enabled || Platform.OS !== "web") return <View style={styles.page}><Text>This owner workspace is available on the website after the new plans launch.</Text></View>;
   return <ScrollView contentContainerStyle={styles.page}>
     <View style={styles.wrap}>
-      <Pressable onPress={() => router.replace("/(app)/settings" as any)}><Text style={styles.link}>‹ Settings</Text></Pressable>
+      <Pressable onPress={() => router.replace("/(app)/owner-managed" as any)}><Text style={styles.link}>‹ Service work queue</Text></Pressable>
       <Text style={styles.title}>Assisted and Managed plans</Text>
       <Text style={styles.body}>The published driver tiers create standard quotes automatically. Review the customer’s listed drivers and contact details. Accounts above ten drivers wait here for your custom monthly price; coverage starts only after payment and setup review.</Text>
       <Pressable style={styles.secondary} disabled={loading || setupLoading}

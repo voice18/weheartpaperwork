@@ -48,7 +48,7 @@ export default function ServiceChoice() {
     setWorking(true); setError("");
     try {
       await httpsCallable(functions, "activateFreeTracking")({});
-      router.replace({ pathname: "/(app)/service-plan" as any, params: { plan } });
+      router.replace({ pathname: "/(app)/service-plan" as any, params: { plan, from: "choice" } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not open the plan choice. Please try again.");
     } finally { setWorking(false); }
@@ -58,13 +58,16 @@ export default function ServiceChoice() {
     setWorking(true); setError("");
     try {
       await httpsCallable(functions, "activateFreeTracking")({});
-      router.replace({ pathname: "/(app)/service-plan" as any, params: { setup: "offer" } });
+      router.replace({ pathname: "/(app)/service-plan" as any, params: { setup: "offer", from: "choice" } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not open account setup. Please try again.");
     } finally { setWorking(false); }
   };
   return <ScrollView contentContainerStyle={styles.page}>
     <View style={styles.card}>
+      {Platform.OS === "web" && <Pressable accessibilityRole="button" onPress={() => router.replace("/(onboarding)/company")}>
+        <Text style={styles.accountLink}>‹ Edit company details</Text>
+      </Pressable>}
       <Text style={styles.eyebrow}>SET UP YOUR ACCOUNT</Text>
       <Text style={styles.title}>{servicePlansV2Enabled || managedAvailable ? "How would you like to manage your deadlines?" : "Start tracking your deadlines"}</Text>
       <Text style={styles.body}>{servicePlansV2Enabled ? "Use the free app yourself or choose paid help. You will see the full price before checkout." : managedAvailable ? "You can use the app yourself or have We Heart Paperwork help manage the areas you choose. You will see the full price before one checkout." : "Use the dashboard, reminders, and records to keep your company, drivers, and equipment organized."}</Text>

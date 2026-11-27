@@ -175,6 +175,9 @@ export default function NotificationsOnboarding() {
       }}
     >
       <View style={{ width: "100%", maxWidth: 390 }}>
+        {isWeb && <TouchableOpacity onPress={() => router.replace("/(onboarding)/company")} disabled={working}>
+          <Text style={{ color: "#27500A", fontWeight: "700", marginBottom: 20 }}>‹ Company details</Text>
+        </TouchableOpacity>}
         <Text
           style={{
             fontSize: 13,

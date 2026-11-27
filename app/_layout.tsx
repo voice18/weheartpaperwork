@@ -276,6 +276,7 @@ const carrierRef = doc(
             carrierData?.onboardingComplete !==
             true
           ) {
+            if (currentPath === "/company") return;
             appReady.current = false;
 
             router.replace(
@@ -300,7 +301,7 @@ const carrierRef = doc(
               const firstSignup = Platform.OS === "web" && !billing?.status &&
                 billing?.hasUsedTrial !== true && !billing?.trialEndsAt;
               const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-              if (firstSignup && ["/service-choice", "/service-plan", "/managed-tracking", "/subscription-required"].includes(currentPath))
+              if (firstSignup && ["/company", "/service-choice", "/service-plan", "/managed-tracking", "/subscription-required"].includes(currentPath))
                 return;
               router.replace(firstSignup ? "/(app)/service-choice" : "/(app)/subscription-required");
 
@@ -318,7 +319,7 @@ const carrierRef = doc(
             }
 
             const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/managed-tracking" || currentPath === "/service-plan") {
+            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/managed-tracking" || currentPath === "/service-plan" || ((currentPath === "/service-choice" || currentPath === "/company") && billing?.status === "free")) {
                return;
               }
 
