@@ -168,7 +168,11 @@ if (hasAccess && isSubscriptionPage) {
 }
   }, [billing, billingLoaded, isAuthenticated, pathname]);
 
-  if (!billingLoaded || !isAuthenticated) {
+  // The first plan choice needs authentication, but its actions verify the
+  // carrier and billing state on the server. A slow Firestore read must not
+  // leave a newly created account on a spinner before it can choose Free.
+  const canShowPlanChoice = Platform.OS === "web" && pathname.endsWith("/service-choice") && isAuthenticated;
+  if (!isAuthenticated || (!billingLoaded && !canShowPlanChoice)) {
   return (
     <View style={styles.loadingScreen}>
       <ActivityIndicator size="large" />
