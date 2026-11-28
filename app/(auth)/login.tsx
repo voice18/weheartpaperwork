@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { createUserWithEmailAndPassword, getIdTokenResult, sendPasswordResetEmail, signInWithEmailAndPassword } from "firebase/auth";
+import { createUserWithEmailAndPassword, getIdTokenResult, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 
@@ -39,6 +39,16 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [sessionReady, setSessionReady] = useState(!isWeb);
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isWeb) return;
+    return onAuthStateChanged(auth, user => {
+      setSessionEmail(user?.email ?? null);
+      setSessionReady(true);
+    });
+  }, [isWeb]);
 
   useEffect(() => {
     setMode(requestedMode);
@@ -109,6 +119,43 @@ export default function Login() {
       setMessage(friendlyAuthError(error, "login"));
     }
   };
+
+  const switchAccount = async () => {
+    if (working) return;
+    setWorking(true);
+    setMessage("");
+    try {
+      clearOwnerReturn();
+      await signOut(auth);
+      setEmail("");
+      setPassword("");
+    } catch {
+      setMessage("Could not sign out. Please try again.");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  if (isWeb && (!sessionReady || sessionEmail)) return (
+    <ScrollView contentContainerStyle={styles.page}>
+      <View style={styles.card}>
+        <Text style={styles.brand}>WE <Text style={styles.heart}>♥</Text> PAPERWORK</Text>
+        {!sessionReady ? <Text style={styles.description}>Checking your current account…</Text> : <>
+          <Text style={styles.title}>You are already signed in</Text>
+          <Text style={styles.description}>Signed in as {sessionEmail}. To create an account for a different company, sign out first. You can also use a private browser window to keep this account open.</Text>
+          <TouchableOpacity accessibilityRole="button" disabled={working}
+            onPress={() => void switchAccount()} style={styles.primaryButton}>
+            <Text style={styles.primaryButtonText}>{working ? "Signing out…" : requestedMode === "create" ? "Sign out and create another account" : "Sign out and switch accounts"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" disabled={working}
+            onPress={() => router.replace("/(app)/dashboard")} style={styles.secondaryButton}>
+            <Text style={styles.secondaryButtonText}>Continue to my dashboard</Text>
+          </TouchableOpacity>
+        </>}
+        {message ? <Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text> : null}
+      </View>
+    </ScrollView>
+  );
 
   const creating = isWeb && mode === "create";
 

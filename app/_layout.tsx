@@ -187,6 +187,13 @@ if (isPublicRoute) {
         console.log("Unable to refresh this device notification token:", error);
       });
 
+      // Keep the web account page visible so a signed-in visitor can choose
+      // whether to continue or sign out before creating a different account.
+      if (Platform.OS === "web" && currentPath === "/login") {
+        appReady.current = true;
+        return;
+      }
+
       // The owner workspace checks the ownerAdmin claim itself. It must remain
       // reachable even when this account has no customer subscription.
       if (Platform.OS === "web" && (["/owner-managed", "/owner-service-plans"].includes(currentPath) || hasOwnerReturn())) {
