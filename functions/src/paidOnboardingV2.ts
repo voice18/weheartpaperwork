@@ -6,7 +6,7 @@ type Mode = "setup" | "assisted" | "managed";
 type Status = "yes" | "no" | "unsure" | "na" | "";
 const companyKeys = ["ucr", "form2290", "iftaReturn", "insurance", "iftaLicense",
   "irp", "consortium", "boc3", "fmcsaPortal", "mcs150"] as const;
-const dateKeys = ["insurance", "iftaLicense", "irp", "consortium"] as const;
+const dateKeys = ["insurance", "irp", "consortium"] as const;
 const db = () => admin.firestore();
 const projectId = () => String(process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT ||
   admin.app().options.projectId || "");
@@ -56,6 +56,9 @@ export function validatePaidOnboarding(input: unknown, mode: Mode, dqFiles: numb
   const vehicles = list(row.vehicles ?? [], 200).map(unit => ({
     type: choice(unit.type, ["truck", "trailer"]),
     unitNumber: value(unit.unitNumber, 60), vin: value(unit.vin, 30),
+    registrationType: choice(unit.registrationType ?? "", ["", "irp", "other", "unsure"]),
+    usesCompanyIrpDate: unit.usesCompanyIrpDate === true,
+    registrationPermanent: unit.registrationPermanent === true,
     registrationExpiration: date(unit.registrationExpiration ?? ""),
     inspectionDate: date(unit.inspectionDate ?? ""),
   }));
@@ -70,6 +73,12 @@ export function validatePaidOnboarding(input: unknown, mode: Mode, dqFiles: numb
   if (drivers.some(driver => !driver.name) || vehicles.some(unit => !unit.unitNumber) ||
       dq.some(driver => !driver.driverName))
     throw new HttpsError("invalid-argument", "Name each driver and equipment unit you list.");
+  if (vehicles.some(unit =>
+    (unit.type === "trailer" && (unit.registrationType !== "" || unit.usesCompanyIrpDate)) ||
+    (unit.registrationPermanent && (unit.type !== "trailer" || !!unit.registrationExpiration)) ||
+    (unit.usesCompanyIrpDate &&
+      (unit.type !== "truck" || unit.registrationType !== "irp" || !!unit.registrationExpiration))))
+    throw new HttpsError("invalid-argument", "Check how each unit is registered and enter only its own renewal date.");
   return {
     recordSource: choice(row.recordSource ?? "", ["", "existing", "starting", "unsure"]),
     recordLocation: value(row.recordLocation ?? "", 500),

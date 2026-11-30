@@ -8,7 +8,9 @@ import { formatDateInput, isoToInput, optionalInputToIso } from "../../lib/dateU
 type Mode = "setup" | "assisted" | "managed";
 type Driver = { name: string; state: string; licenseClass: string; licenseExpiration: string;
   medicalExpiration: string; lastMvrReview: string; lastClearinghouseQuery: string };
-type Vehicle = { type: string; unitNumber: string; vin: string; registrationExpiration: string; inspectionDate: string };
+type Vehicle = { type: string; unitNumber: string; vin: string; registrationType: string;
+  usesCompanyIrpDate: boolean; registrationPermanent: boolean;
+  registrationExpiration: string; inspectionDate: string };
 type Dq = { driverName: string; contact: string; ownerOperator: string; roadTest: string;
   medicalEvidence: string; specialMedical: string; existingFile: string };
 type Answers = { recordSource: string; recordLocation: string; company: Record<string, string>;
@@ -24,8 +26,8 @@ const companyItems: { key: string; label: string; date?: string }[] = [
   { key: "form2290", label: "Form 2290 for the current tax period" },
   { key: "iftaReturn", label: "Most recently due quarterly IFTA return" },
   { key: "insurance", label: "Commercial auto insurance", date: "Policy expiration" },
-  { key: "iftaLicense", label: "IFTA license and decals", date: "License expiration" },
-  { key: "irp", label: "IRP apportioned registration", date: "Registration expiration" },
+  { key: "iftaLicense", label: "IFTA license and decals for this calendar year" },
+  { key: "irp", label: "Company IRP renewal, if your apportioned trucks share one date", date: "Shared IRP renewal" },
   { key: "consortium", label: "Drug and alcohol consortium", date: "Membership renewal" },
   { key: "boc3", label: "BOC-3 process agent designation" },
   { key: "fmcsaPortal", label: "FMCSA Portal access" },
@@ -34,6 +36,7 @@ const companyItems: { key: string; label: string; date?: string }[] = [
 const emptyDriver = (name = ""): Driver => ({ name, state: "", licenseClass: "",
   licenseExpiration: "", medicalExpiration: "", lastMvrReview: "", lastClearinghouseQuery: "" });
 const emptyVehicle = (type = "truck", unitNumber = ""): Vehicle => ({ type, unitNumber, vin: "",
+  registrationType: "", usesCompanyIrpDate: false, registrationPermanent: false,
   registrationExpiration: "", inspectionDate: "" });
 const emptyDq = (driverName = ""): Dq => ({ driverName, contact: "", ownerOperator: "unsure",
   roadTest: "unsure", medicalEvidence: "unsure", specialMedical: "unsure", existingFile: "unsure" });
@@ -194,6 +197,7 @@ export default function ServiceOnboarding() {
           {step === 1 && <>
             <Text style={styles.heading}>Company filings and renewals</Text>
             <Text style={styles.body}>These are your current answers, not proof of a completed filing. Leave any item blank if it is already documented in your dashboard; we will verify before updating it.</Text>
+            <Text style={styles.body}>IFTA licenses and decals are issued for a calendar year and expire December 31. Your base jurisdiction handles renewal. Tell us whether you have the current year's credentials; you do not need to enter a date. IRP is separate from IFTA and from an individual truck's plate.</Text>
             {companyItems.map(item => <View key={item.key} style={styles.item}>
               <Choices label={item.label} selected={answers.company[item.key] || ""}
                 options={statusOptions} onSelect={value => change("company", { ...answers.company, [item.key]: value })} />
@@ -226,16 +230,41 @@ export default function ServiceOnboarding() {
           </>}
           {step === 3 && <>
             <Text style={styles.heading}>Truck and trailer records</Text>
-            <Text style={styles.body}>We prefilled units listed for this purchase. Enter dates only if known; we will check them against the records you provide.</Text>
+            <Text style={styles.body}>We prefilled units listed for this purchase. Tell us how each unit is registered. Trucks with their own plate renewal keep that date here. A permanent trailer registration has no annual renewal date. We will check the records you provide.</Text>
             {answers.vehicles.map((unit, index) => <View key={index} style={styles.item}>
               <Text style={styles.subheading}>{unit.type === "trailer" ? "Trailer" : "Truck"} {index + 1}</Text>
               <Choices label="Unit type" selected={unit.type}
                 options={[{ value: "truck", text: "Truck" }, { value: "trailer", text: "Trailer" }]}
-                onSelect={value => vehicleField(index, "type", value)} />
+                onSelect={value => change("vehicles", answers.vehicles.map((item, position) =>
+                  position === index ? { ...item, type: value, registrationType: "",
+                    usesCompanyIrpDate: false, registrationPermanent: false, registrationExpiration: "" } : item))} />
               <Field label="Unit number" value={unit.unitNumber} onChangeText={value => vehicleField(index, "unitNumber", value)} />
               <Field label="VIN or serial number (optional)" value={unit.vin} onChangeText={value => vehicleField(index, "vin", value)} />
-              <Field label="Registration expiration" date value={unit.registrationExpiration}
-                onChangeText={value => vehicleField(index, "registrationExpiration", value)} />
+              {unit.type === "truck" ? <>
+                <Choices label="How is this truck plated?" selected={unit.registrationType || ""}
+                  options={[{ value: "irp", text: "Apportioned (IRP)" },
+                    { value: "other", text: "Other truck plate" }, { value: "unsure", text: "Not sure" }]}
+                  onSelect={value => change("vehicles", answers.vehicles.map((item, position) =>
+                    position === index ? { ...item, registrationType: value,
+                      usesCompanyIrpDate: false, registrationExpiration: "" } : item))} />
+                {unit.registrationType === "irp" && <Choices
+                  label="Does this truck share the company IRP renewal date entered above?"
+                  selected={unit.usesCompanyIrpDate ? "yes" : "no"}
+                  options={[{ value: "yes", text: "Yes, use company date" },
+                    { value: "no", text: "No, enter this truck's date" }]}
+                  onSelect={value => change("vehicles", answers.vehicles.map((item, position) =>
+                    position === index ? { ...item, usesCompanyIrpDate: value === "yes",
+                      registrationExpiration: "" } : item))} />}
+              </> : <Choices label="Does this trailer have permanent registration?"
+                selected={unit.registrationPermanent ? "yes" : "no"}
+                options={[{ value: "yes", text: "Yes, permanent" }, { value: "no", text: "No, it renews" }]}
+                onSelect={value => change("vehicles", answers.vehicles.map((item, position) =>
+                  position === index ? { ...item, registrationPermanent: value === "yes",
+                    registrationExpiration: "" } : item))} />}
+              {!unit.registrationPermanent && !unit.usesCompanyIrpDate &&
+                <Field label={unit.type === "truck" ? "This truck's plate expiration, if known" : "Trailer registration expiration, if known"}
+                  date value={unit.registrationExpiration}
+                  onChangeText={value => vehicleField(index, "registrationExpiration", value)} />}
               <Field label="Last annual inspection date" date value={unit.inspectionDate}
                 onChangeText={value => vehicleField(index, "inspectionDate", value)} />
               <Pressable onPress={() => change("vehicles", answers.vehicles.filter((_, position) => position !== index))}><Text style={styles.link}>Remove this intake row</Text></Pressable>
