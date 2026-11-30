@@ -567,6 +567,15 @@ export const getManagedServiceAccount = onCall({ region: "us-central1" }, async 
   const history = await admin.firestore().collection(setupOnly ? "serviceSetupV2" : "managedServiceCoverage")
     .doc(carrierId).collection("events")
     .orderBy("createdAt", "desc").limit(100).get();
+  const activeTrailers = await admin.firestore().collection("carriers").doc(carrierId)
+    .collection("vehicles").where("type", "==", "trailer").get();
+  const trailerRegistrations = activeTrailers.docs.filter(row => row.data().status !== "inactive" &&
+    (setupOnly || form2290InOwnerScope(row.id,
+      object(coverage.data()?.managedUnitIds).vehicleIds)))
+    .map(row => ({ id: row.id, unitNumber: String(row.data().unitNumber || "Trailer"),
+      registrationPermanent: row.data().registrationPermanent === true,
+      registrationExpiration: date(row.data().registrationExpiration),
+      sourceVersion: sourceVersion(row) }));
   const completionHistory = await Promise.all(result.items.map(async item => {
     const path = completionHistoryPath(carrierId, item.key);
     if (!path) return { itemKey: item.key, records: [] };
@@ -577,7 +586,7 @@ export const getManagedServiceAccount = onCall({ region: "us-central1" }, async 
       completedAtMillis: row.data().completedAt?.toMillis?.() ?? row.data().createdAt?.toMillis?.() ?? 0,
     })).sort((a, b) => b.completedAtMillis - a.completedAtMillis) };
   }));
-  return { ...result, setupOnly, completionHistory, coverage: { ...result.coverage, consentReference: coverage.data()?.consentReference ?? "" }, history: history.docs.map(row => ({ id: row.id, type: row.data().type,
+  return { ...result, setupOnly, trailerRegistrations, completionHistory, coverage: { ...result.coverage, consentReference: coverage.data()?.consentReference ?? "" }, history: history.docs.map(row => ({ id: row.id, type: row.data().type,
     itemKey: row.data().itemKey ?? null, itemLabel: row.data().itemLabel ?? null,
     note: row.data().note ?? row.data().verificationNote ?? null,
     reviewSummary: row.data().review ? `First use ${row.data().review.firstUseMonth || "not confirmed"} · filing ${row.data().review.filing || "not confirmed"} · weight ${row.data().review.weight || "not confirmed"}${row.data().review.verifiedDueDate ? ` · IRS-confirmed due ${row.data().review.verifiedDueDate}` : ""}` : null,
@@ -585,6 +594,45 @@ export const getManagedServiceAccount = onCall({ region: "us-central1" }, async 
     field: typeof row.data().field === "string" ? row.data().field : null,
     previous: row.data().previous ?? null, value: row.data().value ?? null,
     createdAtMillis: row.data().createdAt?.toMillis?.() ?? null })) };
+});
+export const setOwnerTrailerRegistrationPermanent = onCall({ region: "us-central1" }, async request => {
+  const actor = owner(request);
+  const carrierId = identifier(request.data?.carrierId);
+  const vehicleId = identifier(request.data?.vehicleId);
+  const setupOnly = request.data?.setupOnly === true;
+  const permanent = request.data?.permanent;
+  if (typeof permanent !== "boolean")
+    throw new HttpsError("invalid-argument", "Choose Permanent or Expires.");
+  const expectedVersion = checkedVersion(request.data?.sourceVersion);
+  const note = typeof request.data?.note === "string" ? request.data.note.trim().slice(0, 500) : "";
+  if (note.length < 8) throw new HttpsError("invalid-argument", "Note the registration record you checked.");
+  const db = admin.firestore();
+  const coverageRef = db.collection("managedServiceCoverage").doc(carrierId);
+  const vehicleRef = db.collection("carriers").doc(carrierId).collection("vehicles").doc(vehicleId);
+  const eventRef = (setupOnly ? db.collection("serviceSetupV2").doc(carrierId)
+    : coverageRef).collection("events").doc();
+  return db.runTransaction(async tx => {
+    const [coverage, vehicle] = await Promise.all([tx.get(coverageRef), tx.get(vehicleRef)]);
+    await assertOwnerArea(tx, carrierId, coverage.data() ?? {}, "fleet", setupOnly);
+    if (!vehicle.exists || vehicle.data()?.status === "inactive" || vehicle.data()?.type !== "trailer")
+      throw new HttpsError("not-found", "This active trailer is no longer available.");
+    if (!setupOnly && coverage.data()?.servicePlanVersion === 2 &&
+        !form2290InOwnerScope(vehicleId, object(coverage.data()?.managedUnitIds).vehicleIds))
+      throw new HttpsError("failed-precondition", "Include this trailer in managed support before changing its record.");
+    if (sourceVersion(vehicle) !== expectedVersion)
+      throw new HttpsError("aborted", "This trailer changed. Refresh and review it again.");
+    const previous = vehicle.data()?.registrationPermanent === true;
+    if (previous === permanent) return { saved: false };
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(vehicleRef, { registrationPermanent: permanent, lastUpdated: now });
+    tx.create(eventRef, { carrierId, actor, type: "trailer_registration_type_updated",
+      itemKey: `fleet:${vehicleId}:registration`, itemLabel: `Trailer ${vehicle.data()?.unitNumber || ""} · Registration`,
+      note, previous, value: permanent, createdAt: now });
+    tx.create(db.collection("managedServiceActivity").doc(carrierId).collection("events").doc(),
+      { type: "trailer_registration_type_updated", itemKey: `fleet:${vehicleId}:registration`,
+        previous, value: permanent, createdAt: now });
+    return { saved: true };
+  });
 });
 function completionHistoryPath(carrierId: string, key: string): string | null {
   const [kind, id, field] = key.split(":");

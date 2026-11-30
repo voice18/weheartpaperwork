@@ -3265,7 +3265,7 @@ export { submitCustomerReview, withdrawCustomerReview, listCustomerReviewsForMod
   submitCustomerFeedback, updateCustomerFeedbackStatus } from "./customerReviews";
 export { submitDemoRequest } from "./demoRequests";
 
-export { findManagedServiceCandidate, listManagedServiceCandidates, saveManagedServiceCoverage, attachAcceptedManagedQuoteReference, listManagedServiceAccounts, getManagedServiceAccount, updateManagedServiceWork, setManagedCompanyApplicable, completeManagedCompanyRequirement, updateManagedDqCheck, updateOwnerForm2290, updateOwnerAnnual2290, acceptManagedCustomRequirement, saveManagedServiceDeadline, deleteManagedComplianceHistoryRecord, removeManagedServiceOnCarrierDeletion,
+export { findManagedServiceCandidate, listManagedServiceCandidates, saveManagedServiceCoverage, attachAcceptedManagedQuoteReference, listManagedServiceAccounts, getManagedServiceAccount, setOwnerTrailerRegistrationPermanent, updateManagedServiceWork, setManagedCompanyApplicable, completeManagedCompanyRequirement, updateManagedDqCheck, updateOwnerForm2290, updateOwnerAnnual2290, acceptManagedCustomRequirement, saveManagedServiceDeadline, deleteManagedComplianceHistoryRecord, removeManagedServiceOnCarrierDeletion,
   enrollApprovedManagedUnit, removeInactiveManagedUnit, signalManagedCarrierChange, signalManagedItemChange, signalManagedCoverageChange, signalManagedWorkChange } from "./managedService";
 export { submitManagedServiceRequest, listManagedServiceRequests, enterManagedIntakeUnits, updateManagedServiceRequestStatus } from "./managedServiceRequests";
 export { getManagedSupportAvailability } from "./managedRollout";

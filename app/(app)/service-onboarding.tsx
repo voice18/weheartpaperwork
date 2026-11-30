@@ -22,16 +22,16 @@ type Purchase = { mode: Mode; companyName: string; quotedDrivers: string[];
   preferredPhone: string; textPermission: boolean; answers: Answers | null;
   status: "not_started" | "draft" | "submitted" };
 const companyItems: { key: string; label: string; date?: string }[] = [
-  { key: "ucr", label: "UCR registration for the current year" },
+  { key: "mcs150", label: "MCS-150 / USDOT update" },
   { key: "form2290", label: "Form 2290 for the current tax period" },
-  { key: "iftaReturn", label: "Most recently due quarterly IFTA return" },
-  { key: "insurance", label: "Commercial auto insurance", date: "Policy expiration" },
+  { key: "fmcsaPortal", label: "FMCSA Portal access" },
+  { key: "ucr", label: "UCR registration for the current year" },
   { key: "iftaLicense", label: "IFTA license and decals for this calendar year" },
+  { key: "iftaReturn", label: "Most recently due quarterly IFTA return" },
   { key: "irp", label: "Company IRP renewal, if your apportioned trucks share one date", date: "Shared IRP renewal" },
+  { key: "insurance", label: "Commercial auto insurance", date: "Policy expiration" },
   { key: "consortium", label: "Drug and alcohol consortium", date: "Membership renewal" },
   { key: "boc3", label: "BOC-3 process agent designation" },
-  { key: "fmcsaPortal", label: "FMCSA Portal access" },
-  { key: "mcs150", label: "MCS-150 / USDOT update" },
 ];
 const emptyDriver = (name = ""): Driver => ({ name, state: "", licenseClass: "",
   licenseExpiration: "", medicalExpiration: "", lastMvrReview: "", lastClearinghouseQuery: "" });
@@ -265,7 +265,7 @@ export default function ServiceOnboarding() {
                 <Field label={unit.type === "truck" ? "This truck's plate expiration, if known" : "Trailer registration expiration, if known"}
                   date value={unit.registrationExpiration}
                   onChangeText={value => vehicleField(index, "registrationExpiration", value)} />}
-              <Field label="Last annual inspection date" date value={unit.inspectionDate}
+              <Field label="Next annual inspection due date, if known" date value={unit.inspectionDate}
                 onChangeText={value => vehicleField(index, "inspectionDate", value)} />
               <Pressable onPress={() => change("vehicles", answers.vehicles.filter((_, position) => position !== index))}><Text style={styles.link}>Remove this intake row</Text></Pressable>
             </View>)}

@@ -40,6 +40,8 @@ type Detail = Omit<Summary, "itemCount" | "pendingCustomCount"> & {
   coverage: Summary["coverage"] & { consentReference?: string; serviceLevel?: "assisted" | "managed"; servicePlanVersion?: number };
   items: Item[]; pendingCustom: { id: string; name: string; reason: string; kind?: "unit" | "removal";
     collectionId?: "drivers" | "vehicles"; unitType?: "driver" | "truck" | "trailer" }[];
+  trailerRegistrations?: { id: string; unitNumber: string; registrationPermanent: boolean;
+    registrationExpiration: string | null; sourceVersion: string | null }[];
   managedStripeSubscriptionId?: string | null;
   managedBillingStatus?: string | null;
   selfManagedUnitCounts?: { drivers: number; vehicles: number };
@@ -718,6 +720,26 @@ export default function OwnerManaged() {
     };
     await perform();
   };
+  const setTrailerPermanent = async (trailer: NonNullable<Detail["trailerRegistrations"]>[number], permanent: boolean) => {
+    if (!detail || busyItem) return;
+    const key = `fleet:${trailer.id}:registration`;
+    const note = (itemNotes[key] || "").trim();
+    if (note.length < 8) { setItemFeedback(previous => ({ ...previous,
+      [key]: "Note the trailer registration you checked (at least 8 characters)." })); return; }
+    setBusyItem(key);
+    try {
+      await call("setOwnerTrailerRegistrationPermanent", {
+        carrierId: detail.carrierId, vehicleId: trailer.id, permanent,
+        sourceVersion: trailer.sourceVersion, setupOnly: detail.setupOnly === true, note,
+      });
+      setItemNotes(previous => ({ ...previous, [key]: "" }));
+      await open(detail.carrierId, detail.setupOnly === true);
+      setItemFeedback(previous => ({ ...previous, [key]: permanent
+        ? "Permanent registration saved. Its registration countdown stopped; inspection stays tracked."
+        : "Renewing registration saved. Verify and enter its expiration date next." }));
+    } catch (error) { setItemFeedback(previous => ({ ...previous, [key]: errorText(error) })); }
+    finally { setBusyItem(null); }
+  };
   const updateDq = async (item: Item, field: string, value: boolean | string) => {
     if (!detail || busyItem) return;
     if (item.dqChecks?.[field] === value) return;
@@ -1002,6 +1024,29 @@ export default function OwnerManaged() {
       </> : <Text style={styles.help}>Showing all active {detail.coverage.serviceLevel === "assisted" ? "Assisted Tracking" : "Managed Support"} requirements for {detail.companyName}. The work-list choice above only selects which companies to open. Choose Next company or close this company to return to that list.</Text>}
       {detail.coverage.servicePlanVersion === 2 && <Text style={styles.help}>Tiered plan: active driver count sets the monthly price. Trucks and trailers are included without per-unit charges. Review newly added units before taking responsibility for their deadlines.</Text>}
       <ContactDetails contact={detail.contact} />
+      {!!detail.trailerRegistrations?.length && detail.coverage.areas.fleet &&
+        <View style={styles.item}>
+          <Text style={styles.accountTitle}>Trailer registration type</Text>
+          <Text style={styles.help}>Use the trailer's registration record. Permanent registration stops its registration countdown and reminders; annual inspection remains tracked. Changing back to a renewing registration requires a verified expiration date.</Text>
+          {detail.trailerRegistrations.map(trailer => {
+            const key = `fleet:${trailer.id}:registration`;
+            return <View key={trailer.id} style={styles.item}>
+              <Text style={styles.small}>Trailer {trailer.unitNumber} · {trailer.registrationPermanent
+                ? "Permanent" : `Renews${trailer.registrationExpiration ? ` · ${fmtDate(trailer.registrationExpiration)}` : " · date missing"}`}</Text>
+              {detail.coverage.serviceLevel === "assisted" && !detail.setupOnly
+                ? <Text style={styles.help}>Assisted Tracking: the customer selects this in their Fleet view.</Text>
+                : <>
+                  <TextInput style={styles.input} value={itemNotes[key] || ""}
+                    onChangeText={value => setItemNotes(previous => ({ ...previous, [key]: value }))}
+                    placeholder="Registration document or verification source" multiline />
+                  <Button label={trailer.registrationPermanent ? "Track trailer renewal" : "Mark trailer registration permanent"}
+                    subtle disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
+                    onPress={() => void setTrailerPermanent(trailer, !trailer.registrationPermanent)} />
+                  {!!itemFeedback[key] && <Text style={styles.help} accessibilityRole="alert">{itemFeedback[key]}</Text>}
+                </>}
+            </View>;
+          })}
+        </View>}
       {detail.setupOnly && <View style={styles.item}>
         <Text style={styles.accountTitle}>Add a starting driver, truck, or trailer</Text>
         <Text style={styles.help}>If the customer's existing records are listed below, update those instead. New units save to the customer's free dashboard. No monthly plan or charge is created.</Text>

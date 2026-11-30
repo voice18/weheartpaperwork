@@ -52,7 +52,7 @@ function SetupAnswers({ carrierId, status }: { carrierId: string; status: string
     ...(answers.drivers || []).map((driver: any) => [`Driver · ${driver.name}`,
       `License ${driver.state || "state unknown"} ${driver.licenseClass || "class unknown"} · expires ${driver.licenseExpiration || "unknown"} · medical ${driver.medicalExpiration || "unknown"} · MVR ${driver.lastMvrReview || "unknown"} · Clearinghouse ${driver.lastClearinghouseQuery || "unknown"}`]),
     ...(answers.vehicles || []).map((unit: any) => [`${unit.type} · ${unit.unitNumber}`,
-      `VIN/serial ${unit.vin || "unknown"} · ${unit.registrationPermanent ? "permanent trailer registration" : unit.usesCompanyIrpDate ? "uses company IRP renewal date" : `${unit.registrationType || "registration type unknown"} plate renewal ${unit.registrationExpiration || "unknown"}`} · inspection ${unit.inspectionDate || "unknown"}`]),
+      `VIN/serial ${unit.vin || "unknown"} · ${unit.registrationPermanent ? "permanent trailer registration" : unit.usesCompanyIrpDate ? `uses company IRP renewal date ${answers.companyDates?.irp || "not provided"}` : `${unit.registrationType || "registration type unknown"} plate renewal ${unit.registrationExpiration || "unknown"}`} · next inspection due ${unit.inspectionDate || "unknown"}`]),
     ...(answers.dq || []).map((driver: any) => [`DQ file · ${driver.driverName}`,
       `Existing file ${driver.existingFile} · road test ${driver.roadTest} · medical evidence ${driver.medicalEvidence} · medical variance ${driver.specialMedical}`]),
     ["Contact preference", answers.alertChannel || "Not selected"],

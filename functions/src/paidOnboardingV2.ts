@@ -4,8 +4,8 @@ import { servicePlansEnabled } from "./servicePlanRelease";
 
 type Mode = "setup" | "assisted" | "managed";
 type Status = "yes" | "no" | "unsure" | "na" | "";
-const companyKeys = ["ucr", "form2290", "iftaReturn", "insurance", "iftaLicense",
-  "irp", "consortium", "boc3", "fmcsaPortal", "mcs150"] as const;
+const companyKeys = ["mcs150", "form2290", "fmcsaPortal", "ucr", "iftaLicense",
+  "iftaReturn", "irp", "insurance", "consortium", "boc3"] as const;
 const dateKeys = ["insurance", "irp", "consortium"] as const;
 const db = () => admin.firestore();
 const projectId = () => String(process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT ||
