@@ -6,6 +6,7 @@ import { auth, functions, servicePlansV2Enabled } from "../../lib/firebase";
 import { formatDateInput, optionalInputToIso } from "../../lib/dateUtils";
 
 type Account = { carrierId: string; quoteId: string; companyName: string; status: string;
+  onboardingStatus: string;
   plan: "assisted" | "managed"; activeDrivers: number; scope: string;
   intake: { drivers: string[]; trucks: string[]; trailers: string[] }; intakeConfirmed: boolean; dqFiles: number;
   billingStatus: string | null; billingMonthlyCents: number | null;
@@ -13,8 +14,61 @@ type Account = { carrierId: string; quoteId: string; companyName: string; status
   unitScopeNeedsReview: boolean;
   preferredEmail: string; preferredPhone: string; textPermission: boolean;
   price: { monthlyCents: number; setupCents: number; firstPaymentCents: number; customRate: boolean } | null };
-type FreeSetup = { carrierId: string; status: string; contactEmail: string; paidAtMillis: number | null };
+type FreeSetup = { carrierId: string; status: string; contactEmail: string; paidAtMillis: number | null; onboardingStatus: string };
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const companyQuestionLabels: Record<string, string> = {
+  ucr: "UCR registration", form2290: "Form 2290", iftaReturn: "Quarterly IFTA return",
+  insurance: "Commercial auto insurance", iftaLicense: "IFTA license and decals",
+  irp: "IRP registration", consortium: "Drug and alcohol consortium",
+  boc3: "BOC-3", fmcsaPortal: "FMCSA Portal", mcs150: "MCS-150 / USDOT update",
+};
+const statusLabels: Record<string, string> = {
+  yes: "Customer says current / done", no: "Customer says needs work",
+  unsure: "Customer is not sure", na: "Customer says does not apply",
+};
+
+function SetupAnswers({ carrierId, status }: { carrierId: string; status: string }) {
+  const [open, setOpen] = useState(false);
+  const [answers, setAnswers] = useState<Record<string, any> | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const view = async () => {
+    if (open) { setOpen(false); return; }
+    setLoading(true); setError("");
+    try {
+      const result = await httpsCallable<{ carrierId: string }, { answers: Record<string, any> | null }>(
+        functions, "getPaidOnboardingV2")({ carrierId });
+      setAnswers(result.data.answers); setOpen(true);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load setup answers."); }
+    finally { setLoading(false); }
+  };
+  const rows = answers ? [
+    ["Records", `${answers.recordSource || "not selected"}${answers.recordLocation ? ` · ${answers.recordLocation}` : ""}`],
+    ["Needs attention", answers.priority || "No priority given"],
+    ...Object.entries(answers.company || {}).filter(([, value]) => !!value)
+      .map(([key, value]) => [`Company · ${companyQuestionLabels[key] || key}`,
+        `${statusLabels[String(value)] || value}${answers.companyDates?.[key] ? ` · ${answers.companyDates[key]}` : ""}`]),
+    ["Other deadlines", answers.customDeadlines || "None listed"],
+    ...(answers.drivers || []).map((driver: any) => [`Driver · ${driver.name}`,
+      `License ${driver.state || "state unknown"} ${driver.licenseClass || "class unknown"} · expires ${driver.licenseExpiration || "unknown"} · medical ${driver.medicalExpiration || "unknown"} · MVR ${driver.lastMvrReview || "unknown"} · Clearinghouse ${driver.lastClearinghouseQuery || "unknown"}`]),
+    ...(answers.vehicles || []).map((unit: any) => [`${unit.type} · ${unit.unitNumber}`,
+      `VIN/serial ${unit.vin || "unknown"} · registration ${unit.registrationExpiration || "unknown"} · inspection ${unit.inspectionDate || "unknown"}`]),
+    ...(answers.dq || []).map((driver: any) => [`DQ file · ${driver.driverName}`,
+      `Existing file ${driver.existingFile} · road test ${driver.roadTest} · medical evidence ${driver.medicalEvidence} · medical variance ${driver.specialMedical}`]),
+    ["Contact preference", answers.alertChannel || "Not selected"],
+    ["Roster changes", answers.changeReporting || "Not selected"],
+    ["Other notes", answers.notes || "None"],
+  ] : [];
+  return <View style={{ gap: 8 }}>
+    <Text style={styles.body}>Setup questions: {status.replace(/_/g, " ")}</Text>
+    {status !== "not_started" && <Pressable style={styles.secondary} onPress={() => void view()}>
+      <Text style={styles.link}>{loading ? "Loading…" : open ? "Hide customer answers" : "Read customer setup answers"}</Text>
+    </Pressable>}
+    {!!error && <Text style={styles.error}>{error}</Text>}
+    {open && (rows.length ? rows.map(([label, value], index) => <Text key={index} style={styles.body}>
+      {label}: {value}</Text>) : <Text style={styles.body}>No answers saved yet.</Text>)}
+  </View>;
+}
 
 type DriverIntake = { name: string; cdlNumber: string; cdlClass: string; cdlState: string;
   cdlExpiration: string; medicalExpiration: string };
@@ -245,6 +299,7 @@ export default function OwnerServicePlansPage() {
         {row.price && <Text style={styles.body}>First payment {money(row.price.firstPaymentCents)}, including {money(row.price.setupCents)} account setup.</Text>}
         <Text style={styles.body}>Email: {row.preferredEmail || "not provided"} · Phone: {row.preferredPhone || "not provided"} · Service texts: {row.textPermission ? "yes" : "no"}</Text>
         <Text style={styles.body}>Intake: {row.intake.drivers.length} new drivers ({row.intake.drivers.join(", ") || "none"}); trucks {row.intake.trucks.join(", ") || "none"}; trailers {row.intake.trailers.join(", ") || "none"}. DQ files quoted: {row.dqFiles}.</Text>
+        {["paid_setup", "active"].includes(row.status) && <SetupAnswers carrierId={row.carrierId} status={row.onboardingStatus} />}
         <Text style={styles.body}>{row.scope}</Text>
         {row.status === "quoted" && <Pressable style={styles.secondary}
           onPress={() => setShowCustomPrice(previous => ({ ...previous, [row.carrierId]: !previous[row.carrierId] }))}>
@@ -288,6 +343,7 @@ export default function OwnerServicePlansPage() {
       {freeSetups.filter(row => row.status !== "complete").map(row => <View key={row.carrierId} style={styles.card}>
         <Text style={styles.heading}>{row.contactEmail || row.carrierId}</Text>
         <Text style={styles.body}>Paid · setup awaiting work · {row.paidAtMillis ? new Date(row.paidAtMillis).toLocaleDateString() : "date pending"}</Text>
+        <SetupAnswers carrierId={row.carrierId} status={row.onboardingStatus} />
         <Pressable style={styles.button} onPress={() => router.push({ pathname: "/(app)/owner-managed" as any,
           params: { carrierId: row.carrierId, setupOnly: "1" } })}>
           <Text style={styles.buttonText}>Open one-time setup workspace</Text>

@@ -921,15 +921,18 @@ export const listServicePlansV2 = onCall({ region: "us-central1" }, async reques
   if (cursor) query = query.startAfter(cursor);
   const quotes = await query.get();
   const accounts = await Promise.all(quotes.docs.slice(0, 50).map(async row => {
-    const [carrier, billing, coverage] = await Promise.all([
+    const [carrier, billing, coverage, onboarding] = await Promise.all([
       db().collection("carriers").doc(row.id).get(),
       db().collection("servicePlanBillingV2").doc(row.id).get(),
       db().collection("managedServiceCoverage").doc(row.id).get(),
+      db().collection("paidOnboardingV2").doc(row.id).get(),
     ]);
     if (!carrier.exists || carrier.data()?.deletingAccount === true) return null;
     return { carrierId: row.id, ...publicQuote(row.data()),
       billingStatus: billing.data()?.status || null,
       billingMonthlyCents: billing.data()?.monthlyAmountCents ?? null,
+      onboardingStatus: onboarding.data()?.purchaseKey === `plan:${row.data()?.quoteId}`
+        ? onboarding.data()?.status || "not_started" : "not_started",
       currentDriverCount: billing.data()?.activeDrivers ?? null,
       unitScopeNeedsReview: coverage.data()?.servicePlanVersion === 2 &&
         coverage.data()?.status === "active" && coverage.data()?.managedUnitIds == null,
@@ -949,9 +952,14 @@ export const listFreeSetupRequestsV2 = onCall({ region: "us-central1" }, async r
   const rows = await query.get();
   const accounts = await Promise.all(rows.docs.slice(0, 50).filter(row => row.data().source === "free_setup_v2")
     .map(async row => {
-      const carrier = await db().collection("carriers").doc(row.id).get();
+      const [carrier, onboarding] = await Promise.all([
+        db().collection("carriers").doc(row.id).get(),
+        db().collection("paidOnboardingV2").doc(row.id).get(),
+      ]);
       if (!carrier.exists || carrier.data()?.deletingAccount === true) return null;
       return { carrierId: row.id, status: row.data().workStatus || "awaiting_setup",
+        onboardingStatus: onboarding.data()?.purchaseKey === `setup:${row.data().checkoutSessionId}`
+          ? onboarding.data()?.status || "not_started" : "not_started",
         contactEmail: row.data().contactEmail || "", paidAtMillis: row.data().paidAt?.toMillis?.() ?? null };
     }));
   return { accounts: accounts.filter((row): row is NonNullable<typeof row> => row !== null),

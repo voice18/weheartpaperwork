@@ -60,6 +60,12 @@ export default function ServicePlanPage() {
   };
   useEffect(() => { if (servicePlansV2Enabled) void load(); else setLoading(false); }, []);
   useEffect(() => {
+    if ((params.checkout === "success" &&
+        ["active", "trialing", "past_due"].includes(state?.billing?.status || "")) ||
+        (params.setup === "success" && state?.setupPaid))
+      router.replace("/(app)/service-onboarding" as any);
+  }, [params.checkout, params.setup, state?.billing?.status, state?.setupPaid]);
+  useEffect(() => {
     if (params.checkout !== "success" ||
         ["active", "trialing", "past_due"].includes(state?.billing?.status || "")) return;
     let stopped = false;
@@ -154,10 +160,11 @@ export default function ServicePlanPage() {
       {!paid && params.checkout !== "success" && params.setup !== "success" && params.setup !== "offer" && <Text style={styles.body}>Your app, records, and reminders stay free. Paid help is optional. You complete filings and inspections and pay any outside fees.</Text>}
       {paid ? <>
         <Text style={styles.heading}>{planName} · {money(billing?.monthlyAmountCents || 0)}/month</Text>
+        <Pressable style={styles.button} onPress={() => router.push("/(app)/service-onboarding" as any)}><Text style={styles.buttonText}>Review my setup questions</Text></Pressable>
         {billing?.status === "past_due" ? <Text style={styles.body}>Your payment needs attention. Open Settings to review billing and your plan status.</Text>
           : serviceStarted ? <Text style={styles.body}>Your selected support is active. Your dashboard shows the records and deadlines we are tracking together.</Text>
           : <>
-            <Text style={styles.body}>Payment is confirmed. We will check the information you listed, contact you about any missing details, and confirm when {planName} begins. Your dashboard and reminders are available now.</Text>
+            <Text style={styles.body}>Payment is confirmed. Answer the setup questions so we can check your records and contact you about anything missing. We will confirm when {planName} begins. Your dashboard and reminders are available now.</Text>
             <Text style={styles.body}>Your setup includes {quote?.activeDrivers ?? 0} quoted {quote?.activeDrivers === 1 ? "driver" : "drivers"}, {quote?.intake?.trucks?.length ?? 0} new {quote?.intake?.trucks?.length === 1 ? "truck" : "trucks"}, and {quote?.intake?.trailers?.length ?? 0} new {quote?.intake?.trailers?.length === 1 ? "trailer" : "trailers"}. We will verify these against your dashboard before adding records.</Text>
             <Text style={styles.body}>Your one-time account setup is covered. Your next plan payment is {money(billing?.monthlyAmountCents || 0)}/month; there is no separate app charge.</Text>
           </>}
@@ -175,10 +182,11 @@ export default function ServicePlanPage() {
         {checkoutCheckComplete && <Pressable style={styles.secondary} onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.link}>Go to my free dashboard</Text></Pressable>}
       </> : params.setup === "success" ? <>
         <Text style={styles.body}>{state?.setupPaid
-          ? `Your $99 one-time setup is paid. We will contact you${auth.currentUser?.email ? ` at ${auth.currentUser.email}` : ""} to collect and verify your starting company, driver, truck, and trailer information, then enter the agreed records. Your free dashboard and reminders are available now. No monthly charge was started.`
+          ? `Your $99 one-time setup is paid. Answer the setup questions next. We will contact you${auth.currentUser?.email ? ` at ${auth.currentUser.email}` : ""} about missing records, verify the information, and enter the agreed starting dates. Your free dashboard and reminders are available now. No monthly charge was started.`
           : setupCheckComplete
             ? "We have not received setup payment confirmation yet. Do not start another checkout. Refresh your status, or contact aaron@weheartpaperwork.com if it remains unconfirmed."
             : "Stripe returned you to We Heart Paperwork. We are confirming your one-time setup payment. You do not need to check out again."}</Text>
+        {state?.setupPaid && <Pressable style={styles.button} onPress={() => router.replace("/(app)/service-onboarding" as any)}><Text style={styles.buttonText}>Answer setup questions</Text></Pressable>}
         <Pressable style={styles.secondary} onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.link}>Go to my free dashboard</Text></Pressable>
       </> : params.setup === "offer" ? <>
         <Text style={styles.heading}>Your app stays free</Text>
@@ -239,6 +247,7 @@ export default function ServicePlanPage() {
           <Pressable style={styles.secondary} onPress={optionalSetup} disabled={working}><Text style={styles.link}>Buy optional $99 setup</Text></Pressable>
         </View>}
       {!paid && state?.setupPaid && <Text style={styles.notice}>Your one-time account setup is already paid or waived. You will not pay it again if you change plans.</Text>}
+      {!paid && state?.setupWorkStatus === "awaiting_setup" && <Pressable style={styles.secondary} onPress={() => router.push("/(app)/service-onboarding" as any)}><Text style={styles.link}>Review one-time setup questions</Text></Pressable>}
       {!paid && state?.setupWorkStatus === "awaiting_setup" && <Text style={styles.notice}>Your optional account setup was paid. We will contact you to gather and enter your starting records.</Text>}
       {!paid && state?.setupWorkStatus === "complete" && <Text style={styles.notice}>Your optional account setup work is complete.</Text>}
       {!paid && params.setup === "cancel" && <Text style={styles.notice}>Setup checkout was canceled. Your free account is unchanged.</Text>}

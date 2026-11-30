@@ -3270,6 +3270,7 @@ export { findManagedServiceCandidate, listManagedServiceCandidates, saveManagedS
 export { submitManagedServiceRequest, listManagedServiceRequests, enterManagedIntakeUnits, updateManagedServiceRequestStatus } from "./managedServiceRequests";
 export { getManagedSupportAvailability } from "./managedRollout";
 export { activateFreeTracking } from "./freeTracking";
+export { getPaidOnboardingV2, savePaidOnboardingV2 } from "./paidOnboardingV2";
 export { getServicePlanV2, requestServicePlanV2, setCustomServicePlanPriceV2,
   acceptServicePlanV2, withdrawServicePlanV2, declineServicePlanQuoteV2,
   createServicePlanCheckoutV2, createServicePlanPortalV2, endServicePlanV2,
