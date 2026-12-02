@@ -169,10 +169,12 @@ export const useComplianceStore = create<StoreState>((set, get) => ({
 
   // ── setUsdot ───────────────────────────────────────────────────────────────
   async setUsdot(num) {
-    const { carrierId } = get();
-    set({ usdotNumber: num });
-    if (!carrierId) return;
+    // Settings can open directly, before Dashboard initializes this store.
+    // Never silently skip the save or reuse a previous account's carrier ID.
+    const carrierId = auth.currentUser?.uid;
+    if (!carrierId) throw new Error("Sign in before saving your USDOT number.");
     await setDoc(doc(db, "carriers", carrierId), { usdotNumber: num }, { merge: true });
+    set({ carrierId, usdotNumber: num });
     const calculatedDueDate = calcUsdotDue(num);
     if (calculatedDueDate) {
       const mcs150Ref = doc(db, "carriers", carrierId, "compliance", "mcs150");

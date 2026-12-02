@@ -46,13 +46,19 @@ export default function ReferralRewardsPage() {
 
   if (servicePlansV2Enabled) return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
     <Head><title>Referral Rewards | We Heart Paperwork</title>
-      <meta name="description" content="Information about We Heart Paperwork referral rewards for earlier app subscriptions." />
+      <meta name="description" content="Earn 10% of a directly referred carrier's qualifying Assisted or Managed monthly payments." />
       <link rel="canonical" href="https://weheartpaperwork.com/referrals" /></Head>
     <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", padding: 24, gap: 16 }}>
       <Link href="/" style={{ color: "#27500A", fontWeight: "700" }}>‹ We Heart Paperwork</Link>
       <Text style={{ fontSize: 32, fontWeight: "800", color: "#1A1915" }}>Referral rewards</Text>
       <Text style={{ fontSize: 17, lineHeight: 25, color: "#55554F" }}>
-        Existing referral agreements for earlier app subscriptions continue under their original terms. The Free app, Assisted Tracking, and Managed Support plans do not currently earn referral rewards. We will publish terms before offering rewards on these plans.
+        Share your company’s referral link with another carrier. If they join through it and pay for Assisted Tracking or Managed Support, you earn 10% of their qualifying monthly payments while your company account remains active. You can refer a carrier from a Free account too.
+      </Text>
+      <Text style={{ fontSize: 16, lineHeight: 24, color: "#55554F" }}>
+        Free signups earn no reward until they start a paid plan. The one-time $99 account setup, DQ-file preparation, outside fees, taxes, refunds, and disputed payments do not earn referral rewards. Only your direct referrals count; their referrals do not.
+      </Text>
+      <Text style={{ fontSize: 16, lineHeight: 24, color: "#55554F" }}>
+        A new carrier must use your code during its initial signup, and the companies must have different USDOT numbers. Rewards are held for 30 days after payment. Available balances of at least $25 may be paid when payout processing is active and required identity, payment, and tax checks are complete. Existing referral agreements for earlier app subscriptions continue under their original terms.
       </Text>
       <Link href="/pricing" style={{ color: "#27500A", fontWeight: "700" }}>See current plans ›</Link>
     </View>

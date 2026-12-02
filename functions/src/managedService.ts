@@ -24,7 +24,7 @@ type Item = { key: string; area: Area; label: string; dueDate: string | null; da
 const COMPANY_ITEMS = [
   ["mcs150", "MCS-150 / USDOT biennial update"],
   ["fmcsa-portal", "FMCSA Portal account access"], ["ucr", "UCR — unified carrier registration"],
-  ["ifta", "IFTA license & decals annual renewal"], ["ifta-quarterly", "IFTA quarterly fuel tax return"],
+  ["ifta", "IFTA license renewal"], ["ifta-quarterly", "IFTA quarterly fuel tax return"],
   ["irp", "IRP apportioned registration renewal"], ["insurance", "Commercial auto insurance renewal"],
   ["drug", "Drug & alcohol consortium Renewal"], ["boc3", "BOC-3 process agent filing"],
 ] as const;

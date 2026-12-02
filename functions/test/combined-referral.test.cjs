@@ -29,3 +29,18 @@ test('unknown mixed invoices remain in review', () => {
     subscription: 'sub_other', metadata: {} } } }, [appLine, managedLine], ['price_app']),
   /Mixed\/unapproved/);
 });
+
+test('new service plan rewards monthly support and excludes one-time setup and DQ files', () => {
+  const v2 = { ...invoice, amount_paid: 24600, total: 24600, total_excluding_tax: 24600,
+    parent: { subscription_details: { subscription: 'sub_v2', metadata: { serviceKind: 'service_plan_v2' } } } };
+  const monthly = { amount: 4800, currency: 'usd', pricing: { price_details: { price: 'price_v2', product: 'prod_v2' } },
+    parent: { subscription_item_details: { subscription_item: 'si_v2' } } };
+  const setup = { amount: 9900, currency: 'usd', pricing: { price_details: { price: 'price_setup', product: 'prod_setup' } },
+    parent: { invoice_item_details: { invoice_item: 'ii_setup' } } };
+  const dq = { amount: 9900, currency: 'usd', pricing: { price_details: { price: 'price_dq', product: 'prod_dq' } },
+    parent: { invoice_item_details: { invoice_item: 'ii_dq' } } };
+  const kinds = { prod_v2: 'service_plan_v2', prod_setup: 'service_plan_v2_setup', prod_dq: 'dq_file_v2' };
+  assert.equal(qualifyingInvoiceCents(v2, [monthly, setup, dq], [], kinds), 4800);
+  assert.throws(() => qualifyingInvoiceCents(v2, [monthly, { ...dq, pricing: {
+    price_details: { price: 'price_unknown', product: 'prod_unknown' } } }], [], kinds), /Unapproved/);
+});

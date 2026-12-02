@@ -86,8 +86,10 @@ Module._load = function(name, ...args) { return name === 'firebase-admin' ? fake
 const rewards = require('../lib/referralLedgerRewards');
 const adminApi = require('../lib/referralAdmin');
 const referrals = require('../lib/referrals');
+const { eligibilityAt } = require('../lib/referralEligibility');
 Module._load = originalLoad;
 const { calculateRewardCents, claimIsTimely, canPay } = require('../lib/referralPolicy');
+const { REFERRAL_TERMS_VERSION } = require('../lib/referralPolicy');
 const { entitlementDelta } = require('../lib/referralAccounting');
 const list = values => ({ async *[Symbol.asyncIterator]() { yield* values; } });
 let invoice, charge, refunds, disputes, notes, stripe;
@@ -167,6 +169,54 @@ test('open dispute holds, won dispute restores; lost partial dispute reverses ac
 test('trial zero invoices and non-subscription payments create no reward', async () => {
   invoice.total = invoice.amount_paid = invoice.total_excluding_tax = charge.amount = 0; await paid(); assert.equal(journal().length, 0);
   invoice.parent = null; await paid(); assert.equal(journal().length, 0);
+});
+test('a Free referrer qualifies only under the new referral terms', async () => {
+  const paidAt = Date.now();
+  db.seed('carriers/FREE', { billing: { status: 'free', freeStartedAt: Timestamp.fromMillis(paidAt - 1000) } });
+  assert.equal(await eligibilityAt(db, 'FREE', paidAt), 'unknown');
+  assert.equal(await eligibilityAt(db, 'FREE', paidAt, true), 'eligible');
+  assert.equal(await eligibilityAt(db, 'FREE', paidAt - 2000, true), 'unknown');
+  db.seed('referralFreeParticipation/FREE', { carrierId: 'FREE',
+    startedAt: Timestamp.fromMillis(paidAt - 1000) });
+  db.rows.delete('carriers/FREE');
+  assert.equal(await eligibilityAt(db, 'FREE', paidAt, true), 'eligible');
+});
+test('a Free account can accept current terms for its existing referral code', async () => {
+  db.seed('carriers/A', { usdotNumber: '123', billing: { status: 'free',
+    freeStartedAt: Timestamp.fromMillis(Date.now() - 1000) } });
+  db.seed('carrierReferralCodes/A', { code: 'ABCDEFGH', active: true, termsVersion: '2026-09-04' });
+  db.seed('referralCodes/ABCDEFGH', { carrierId: 'A', active: true, termsVersion: '2026-09-04' });
+  const result = await referrals.getReferralCode.run({ auth: { uid: 'A' }, data: { acceptTerms: true } });
+  assert.equal(result.code, 'ABCDEFGH');
+  assert.equal(db.read('carrierReferralCodes/A').termsVersion, REFERRAL_TERMS_VERSION);
+  assert.equal(db.read('referralCodes/ABCDEFGH').termsVersion, REFERRAL_TERMS_VERSION);
+});
+test('a referred Managed payment rewards a Free referrer only for its monthly line', async () => {
+  const paidAt = invoice.status_transitions.paid_at * 1000;
+  db.rows.delete('referralParticipationEvents/baseline_B');
+  db.seed('carriers/A', { usdotNumber: '123', billing: { status: 'free',
+    freeStartedAt: Timestamp.fromMillis(paidAt - 1000) } });
+  db.seed('referrals/B', { ...db.read('referrals/B'), termsVersion: REFERRAL_TERMS_VERSION });
+  invoice.parent.subscription_details.metadata.serviceKind = 'service_plan_v2';
+  invoice.billing_reason = 'subscription_create';
+  invoice.amount_paid = invoice.total = invoice.total_excluding_tax = charge.amount = 14700;
+  stripe.invoices.listLineItems = () => list([
+    { amount: 4800, currency: 'usd', pricing: { price_details: { price: 'price_managed', product: 'prod_managed' } },
+      parent: { subscription_item_details: {} } },
+    { amount: 9900, currency: 'usd', pricing: { price_details: { price: 'price_setup', product: 'prod_setup' } },
+      parent: { invoice_item_details: {} } },
+  ]);
+  stripe.products = { retrieve: async id => ({ id, metadata: { serviceKind:
+    id === 'prod_managed' ? 'service_plan_v2' : 'service_plan_v2_setup' } }) };
+  await paid();
+  assert.equal(db.read('referralRewards/in_1').qualifyingCents, 4800);
+  assert.equal(balance().pendingCents, 480);
+  assertBalanced();
+  invoice.id = 'in_2'; invoice.billing_reason = 'subscription_cycle';
+  await paid();
+  assert.equal(db.read('referralRewards/in_2').bucket, 'held');
+  assert.equal(balance().heldCents, 480);
+  assertBalanced();
 });
 test('tax excluded and unapproved line held for review without credit', async () => {
   invoice.total_excluding_tax = 25000; await paid(); assert.equal(balance().pendingCents, 2500);

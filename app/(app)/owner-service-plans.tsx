@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { httpsCallable } from "firebase/functions";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { auth, functions, servicePlansV2Enabled } from "../../lib/firebase";
-import { formatDateInput, optionalInputToIso } from "../../lib/dateUtils";
+import { formatDateInput, isoToInput, optionalInputToIso } from "../../lib/dateUtils";
 
 type Account = { carrierId: string; quoteId: string; companyName: string; status: string;
   onboardingStatus: string;
@@ -15,7 +15,12 @@ type Account = { carrierId: string; quoteId: string; companyName: string; status
   preferredEmail: string; preferredPhone: string; textPermission: boolean;
   price: { monthlyCents: number; setupCents: number; firstPaymentCents: number; customRate: boolean } | null };
 type FreeSetup = { carrierId: string; status: string; contactEmail: string; paidAtMillis: number | null; onboardingStatus: string };
+type DqOrder = { id: string; carrierId: string; driverId: string; driverName: string;
+  companyName: string; contactEmail: string; contactPhone: string; paidAtMillis: number | null };
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const shownDate = (value: string | undefined) => value ? isoToInput(value) : "unknown";
+const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() ===
+  b.trim().replace(/\s+/g, " ").toLowerCase();
 const companyQuestionLabels: Record<string, string> = {
   ucr: "UCR registration", form2290: "Form 2290", iftaReturn: "Quarterly IFTA return",
   insurance: "Commercial auto insurance", iftaLicense: "IFTA license and decals",
@@ -47,16 +52,17 @@ function SetupAnswers({ carrierId, status }: { carrierId: string; status: string
     ["Needs attention", answers.priority || "No priority given"],
     ...Object.entries(answers.company || {}).filter(([, value]) => !!value)
       .map(([key, value]) => [`Company · ${companyQuestionLabels[key] || key}`,
-        `${statusLabels[String(value)] || value}${answers.companyDates?.[key] ? ` · ${answers.companyDates[key]}` : ""}`]),
+        `${statusLabels[String(value)] || value}${answers.companyDates?.[key] ? ` · ${shownDate(answers.companyDates[key])}` : ""}`]),
     ["Other deadlines", answers.customDeadlines || "None listed"],
     ...(answers.drivers || []).map((driver: any) => [`Driver · ${driver.name}`,
-      `License ${driver.state || "state unknown"} ${driver.licenseClass || "class unknown"} · expires ${driver.licenseExpiration || "unknown"} · medical ${driver.medicalExpiration || "unknown"} · MVR ${driver.lastMvrReview || "unknown"} · Clearinghouse ${driver.lastClearinghouseQuery || "unknown"}`]),
+      `CDL ${driver.cdlNumber || "number not provided"} · ${driver.state || "state unknown"} ${driver.licenseClass || "class unknown"} · expires ${shownDate(driver.licenseExpiration)} · medical ${shownDate(driver.medicalExpiration)} · MVR ${shownDate(driver.lastMvrReview)} · Clearinghouse ${shownDate(driver.lastClearinghouseQuery)}`]),
     ...(answers.vehicles || []).map((unit: any) => [`${unit.type} · ${unit.unitNumber}`,
-      `VIN/serial ${unit.vin || "unknown"} · ${unit.registrationPermanent ? "permanent trailer registration" : unit.usesCompanyIrpDate ? `uses company IRP renewal date ${answers.companyDates?.irp || "not provided"}` : `${unit.registrationType || "registration type unknown"} plate renewal ${unit.registrationExpiration || "unknown"}`} · next inspection due ${unit.inspectionDate || "unknown"}`]),
+      `VIN/serial ${unit.vin || "unknown"} · ${unit.registrationPermanent ? "permanent trailer registration" : unit.usesCompanyIrpDate ? `uses company IRP renewal date ${shownDate(answers.companyDates?.irp)}` : `${unit.registrationType || "registration type unknown"} plate renewal ${shownDate(unit.registrationExpiration)}`} · next inspection due ${shownDate(unit.inspectionDate)}`]),
     ...(answers.dq || []).map((driver: any) => [`DQ file · ${driver.driverName}`,
       `Existing file ${driver.existingFile} · road test ${driver.roadTest} · medical evidence ${driver.medicalEvidence} · medical variance ${driver.specialMedical}`]),
-    ["Contact preference", answers.alertChannel || "Not selected"],
-    ["Roster changes", answers.changeReporting || "Not selected"],
+    ...(answers.alertChannel ? [["Contact preference", answers.alertChannel]] : []),
+    ...(answers.changeReporting ? [["Roster changes", answers.changeReporting === "company_tells_us"
+      ? "Company will report driver and equipment changes" : "Discuss a system connection"]] : []),
     ["Other notes", answers.notes || "None"],
   ] : [];
   return <View style={{ gap: 8 }}>
@@ -85,6 +91,43 @@ function IntakeSetup({ row, onSaved }: { row: Account; onSaved: () => Promise<vo
   ]);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [prefillNotice, setPrefillNotice] = useState("");
+  const prefill = async () => {
+    setWorking(true); setError(""); setPrefillNotice("");
+    try {
+      const result = await httpsCallable<{ carrierId: string }, { answers: Record<string, any> | null }>(
+        functions, "getPaidOnboardingV2")({ carrierId: row.carrierId });
+      const answers = result.data.answers;
+      if (!answers) { setPrefillNotice("This customer has not saved setup answers yet."); return; }
+      const sourceDrivers = Array.isArray(answers.drivers) ? answers.drivers : [];
+      const sourceVehicles = Array.isArray(answers.vehicles) ? answers.vehicles : [];
+      setDrivers(previous => previous.map(driver => {
+        const source = sourceDrivers.find((item: any) => sameName(item.name || "", driver.name));
+        if (!source) return driver;
+        return { ...driver,
+          cdlNumber: driver.cdlNumber || source.cdlNumber || "",
+          cdlClass: driver.cdlClass || (/^[ABC]$/.test(source.licenseClass || "") ? source.licenseClass : ""),
+          cdlState: driver.cdlState || (source.state || "").toUpperCase(),
+          cdlExpiration: driver.cdlExpiration || isoToInput(source.licenseExpiration || ""),
+          medicalExpiration: driver.medicalExpiration || isoToInput(source.medicalExpiration || ""),
+        };
+      }));
+      setVehicles(previous => previous.map(vehicle => {
+        const source = sourceVehicles.find((item: any) => item.type === vehicle.type &&
+          sameName(item.unitNumber || "", vehicle.unitNumber));
+        if (!source) return vehicle;
+        const registration = source.registrationPermanent ? "" : source.usesCompanyIrpDate
+          ? answers.companyDates?.irp || "" : source.registrationExpiration || "";
+        return { ...vehicle,
+          vin: vehicle.vin || source.vin || "",
+          registrationExpiration: vehicle.registrationExpiration || isoToInput(registration),
+          inspectionExpiration: vehicle.inspectionExpiration || isoToInput(source.inspectionDate || ""),
+        };
+      }));
+      setPrefillNotice("Matching customer answers filled blank fields only. Verify every value before saving to the dashboard.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load customer answers."); }
+    finally { setWorking(false); }
+  };
   const save = async () => {
     const allDates = [...drivers.flatMap(row => [row.cdlExpiration, row.medicalExpiration]),
       ...vehicles.flatMap(row => [row.registrationExpiration, row.inspectionExpiration])];
@@ -111,25 +154,35 @@ function IntakeSetup({ row, onSaved }: { row: Account; onSaved: () => Promise<vo
   return <View style={{ gap: 10 }}>
     <Text style={styles.heading}>Verify and enter the quoted units</Text>
     <Text style={styles.body}>Only the units listed by this customer appear here. Confirm identification and any dates before saving. Dates use MM-DD-YYYY and add hyphens as you type. Blank dates can be verified later in the work queue.</Text>
+    <Pressable style={styles.secondary} disabled={working} onPress={() => void prefill()}>
+      <Text style={styles.link}>Fill blank fields from customer setup answers</Text>
+    </Pressable>
+    {!!prefillNotice && <Text style={styles.body}>{prefillNotice}</Text>}
     {drivers.map((driver, index) => <View key={`driver-${index}`} style={styles.card}>
       <Text style={styles.heading}>Driver: {driver.name}</Text>
       {([ ["cdlNumber", "CDL number"], ["cdlClass", "CDL class (A, B, or C)"],
         ["cdlState", "Issuing state (2 letters)"], ["cdlExpiration", "CDL expiration (MM-DD-YYYY, optional)"],
         ["medicalExpiration", "Medical expiration (MM-DD-YYYY, optional)"] ] as [keyof DriverIntake, string][])
-        .map(([field, label]) => <TextInput key={field} style={styles.input} placeholder={label}
-          keyboardType={field.toLowerCase().includes("expiration") ? "number-pad" : "default"}
-          value={driver[field]} onChangeText={value => setDrivers(previous => previous.map((item, pos) =>
-            pos === index ? { ...item, [field]: field.toLowerCase().includes("expiration") ? formatDateInput(value) : value } : item))} />)}
+        .map(([field, label]) => <View key={field} style={{ gap: 4 }}>
+          <Text style={styles.body}>{label}</Text>
+          <TextInput accessibilityLabel={label} style={styles.input} placeholder={label}
+            keyboardType={field.toLowerCase().includes("expiration") ? "number-pad" : "default"}
+            value={driver[field]} onChangeText={value => setDrivers(previous => previous.map((item, pos) =>
+              pos === index ? { ...item, [field]: field.toLowerCase().includes("expiration") ? formatDateInput(value) : value } : item))} />
+        </View>)}
     </View>)}
     {vehicles.map((vehicle, index) => <View key={`vehicle-${index}`} style={styles.card}>
       <Text style={styles.heading}>{vehicle.type === "truck" ? "Truck" : "Trailer"}: {vehicle.unitNumber}</Text>
       {([ ["vin", "VIN or serial number"],
         ["registrationExpiration", "Registration expiration (MM-DD-YYYY, optional)"],
         ["inspectionExpiration", "Inspection expiration (MM-DD-YYYY, optional)"] ] as [keyof VehicleIntake, string][])
-        .map(([field, label]) => <TextInput key={field} style={styles.input} placeholder={label}
-          keyboardType={field.toLowerCase().includes("expiration") ? "number-pad" : "default"}
-          value={vehicle[field]} onChangeText={value => setVehicles(previous => previous.map((item, pos) =>
-            pos === index ? { ...item, [field]: field.toLowerCase().includes("expiration") ? formatDateInput(value) : value } : item))} />)}
+        .map(([field, label]) => <View key={field} style={{ gap: 4 }}>
+          <Text style={styles.body}>{label}</Text>
+          <TextInput accessibilityLabel={label} style={styles.input} placeholder={label}
+            keyboardType={field.toLowerCase().includes("expiration") ? "number-pad" : "default"}
+            value={vehicle[field]} onChangeText={value => setVehicles(previous => previous.map((item, pos) =>
+              pos === index ? { ...item, [field]: field.toLowerCase().includes("expiration") ? formatDateInput(value) : value } : item))} />
+        </View>)}
     </View>)}
     {!!error && <Text style={styles.error}>{error}</Text>}
     <Pressable style={styles.button} disabled={working} onPress={() => void save()}>
@@ -144,6 +197,9 @@ export default function OwnerServicePlansPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [freeSetups, setFreeSetups] = useState<FreeSetup[]>([]);
+  const [dqOrders, setDqOrders] = useState<DqOrder[]>([]);
+  const [dqCursor, setDqCursor] = useState<string | null>(null);
+  const [dqNotes, setDqNotes] = useState<Record<string, string>>({});
   const [setupCursor, setSetupCursor] = useState<string | null>(null);
   const [setupNotes, setSetupNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -181,9 +237,30 @@ export default function OwnerServicePlansPage() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load setup requests."); }
     finally { setSetupLoading(false); }
   };
+  const loadDqOrders = async (next?: string | null) => {
+    try {
+      const result = await httpsCallable<{ owner: boolean; cursor?: string },
+        { orders: DqOrder[]; nextCursor: string | null }>(
+        functions, "listDqFileOrdersV2")({ owner: true, ...(next ? { cursor: next } : {}) });
+      setDqOrders(previous => next ? [...previous, ...result.data.orders] : result.data.orders);
+      setDqCursor(result.data.nextCursor);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load DQ-file orders."); }
+  };
   useEffect(() => { if (servicePlansV2Enabled && Platform.OS === "web") {
-    void load(); void loadSetups();
+    void load(); void loadSetups(); void loadDqOrders();
   } else setLoading(false); }, []);
+  const finishDqOrder = async (row: DqOrder) => {
+    const note = (dqNotes[row.id] || "").trim();
+    if (note.length < 12) { setMessage("Describe the completed file and how you delivered it."); return; }
+    if (!window.confirm(`Mark the paid DQ-file order for ${row.driverName} at ${row.companyName} complete? Confirm the file was actually prepared and delivered.`)) return;
+    setWorking(row.id); setMessage("");
+    try {
+      await httpsCallable(functions, "completeDqFileOrderV2")({ orderId: row.id, note });
+      await loadDqOrders();
+      setMessage(`${row.companyName}: DQ-file preparation marked complete. The monthly plan was not changed.`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not complete the DQ-file order."); }
+    finally { setWorking(""); }
+  };
   const finishFreeSetup = async (row: FreeSetup) => {
     if ((setupNotes[row.carrierId] || "").trim().length < 12) {
       setMessage("Describe the records entered and how you verified them before completing this one-time setup.");
@@ -232,6 +309,8 @@ export default function OwnerServicePlansPage() {
     try {
       await httpsCallable(functions, "startServicePlanV2")({ carrierId: row.carrierId });
       await load();
+      router.push({ pathname: "/(app)/owner-managed" as any,
+        params: { carrierId: row.carrierId } });
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start service."); }
     finally { setWorking(""); }
   };
@@ -275,7 +354,7 @@ export default function OwnerServicePlansPage() {
       <Text style={styles.title}>Assisted and Managed plans</Text>
       <Text style={styles.body}>The published driver tiers create standard quotes automatically. Review the customer’s listed drivers and contact details. Accounts above ten drivers wait here for your custom monthly price; coverage starts only after payment and setup review.</Text>
       <Pressable style={styles.secondary} disabled={loading || setupLoading}
-        onPress={() => { void load(); void loadSetups(); }}><Text style={styles.link}>
+        onPress={() => { void load(); void loadSetups(); void loadDqOrders(); }}><Text style={styles.link}>
           {loading || setupLoading ? "Refreshing…" : "Refresh requests"}</Text></Pressable>
       {loading && <ActivityIndicator />}
       {authorized === false && <Text style={styles.error}>This account does not have owner access. Sign in with the owner account.</Text>}
@@ -295,7 +374,7 @@ export default function OwnerServicePlansPage() {
         {row.status === "needs_custom_price" && <Text style={styles.error}>Next step: set a custom monthly price. The customer cannot accept or pay until you do.</Text>}
         {row.status === "quoted" && <Text style={styles.body}>Next step: the customer reviews and accepts this {row.price?.customRate ? "custom" : "published-tier"} quote. No owner quote is needed.</Text>}
         {row.status === "accepted" && <Text style={styles.body}>Next step: waiting for the customer to complete checkout. Do not start service yet.</Text>}
-        {row.status === "paid_setup" && <Text style={styles.body}>Next step: verify the paid driver and equipment list, enter missing records, then start service.</Text>}
+        {row.status === "paid_setup" && <Text style={styles.body}>Next step: verify the paid driver and equipment list, enter missing records, then start service. The Company entries below are customer answers, not verified dashboard dates. Starting service opens this company's Company, Driver, and Fleet work so you can review each requirement.</Text>}
         {row.price && <Text style={styles.body}>First payment {money(row.price.firstPaymentCents)}, including {money(row.price.setupCents)} account setup.</Text>}
         <Text style={styles.body}>Email: {row.preferredEmail || "not provided"} · Phone: {row.preferredPhone || "not provided"} · Service texts: {row.textPermission ? "yes" : "no"}</Text>
         <Text style={styles.body}>Intake: {row.intake.drivers.length} new drivers ({row.intake.drivers.join(", ") || "none"}); trucks {row.intake.trucks.join(", ") || "none"}; trailers {row.intake.trailers.join(", ") || "none"}. DQ files quoted: {row.dqFiles}.</Text>
@@ -326,10 +405,10 @@ export default function OwnerServicePlansPage() {
         {row.status === "paid_setup" && (row.intakeConfirmed ||
           row.intake.drivers.length + row.intake.trucks.length + row.intake.trailers.length === 0) &&
           <Pressable style={styles.button} disabled={!!working}
-          onPress={() => void start(row)}><Text style={styles.buttonText}>Start paid service after setup review</Text></Pressable>}
+          onPress={() => void start(row)}><Text style={styles.buttonText}>Start paid service and open company work</Text></Pressable>}
         {row.status === "active" && <Pressable style={styles.secondary}
           onPress={() => router.push({ pathname: "/(app)/owner-managed" as any,
-            params: { carrierId: row.carrierId } })}><Text style={styles.link}>Open {row.companyName}'s work</Text></Pressable>}
+            params: { carrierId: row.carrierId } })}><Text style={styles.link}>Open {row.companyName}'s Company, Driver, and Fleet work</Text></Pressable>}
         {row.status === "active" && row.unitScopeNeedsReview && <Pressable style={styles.secondary}
           disabled={!!working} onPress={() => void initializeUnitScope(row)}>
           <Text style={styles.link}>Confirm initial covered units</Text>
@@ -357,6 +436,23 @@ export default function OwnerServicePlansPage() {
         </Pressable>
       </View>)}
       {!!setupCursor && <Pressable style={styles.secondary} disabled={setupLoading} onPress={() => void loadSetups(setupCursor)}><Text style={styles.link}>{setupLoading ? "Loading…" : "Load more setup requests"}</Text></Pressable>}
+      <Text style={styles.title}>Additional DQ-file orders</Text>
+      <Text style={styles.body}>Paid one-time preparation for an existing driver. Contact the customer for records, prepare the file, then record delivery here. These orders do not change the monthly service plan.</Text>
+      {dqOrders.length === 0 && <Text style={styles.body}>No paid DQ-file orders are waiting.</Text>}
+      {dqOrders.map(row => <View key={row.id} style={styles.card}>
+        <Text style={styles.heading}>{row.companyName} · {row.driverName}</Text>
+        <Text style={styles.body}>Paid $99 once · {row.paidAtMillis ? new Date(row.paidAtMillis).toLocaleDateString() : "payment confirmed"}</Text>
+        <Text style={styles.body}>Email: {row.contactEmail || "not provided"} · Phone: {row.contactPhone || "not provided"}</Text>
+        <Text style={styles.body}>Ask for the existing DQ records through your agreed secure contact process. Confirm the driver's identity before preparing the file.</Text>
+        <TextInput style={styles.input} placeholder="What did you prepare and how did you deliver it?"
+          value={dqNotes[row.id] || ""} onChangeText={value => setDqNotes(previous => ({ ...previous, [row.id]: value }))} />
+        <Pressable style={styles.secondary} disabled={!!working} onPress={() => void finishDqOrder(row)}>
+          <Text style={styles.link}>Mark DQ-file preparation complete</Text>
+        </Pressable>
+      </View>)}
+      {!!dqCursor && <Pressable style={styles.secondary} onPress={() => void loadDqOrders(dqCursor)}>
+        <Text style={styles.link}>Load more DQ-file orders</Text>
+      </Pressable>}
     </View>
   </ScrollView>;
 }

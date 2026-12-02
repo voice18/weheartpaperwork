@@ -47,6 +47,7 @@ export function validatePaidOnboarding(input: unknown, mode: Mode, dqFiles: numb
   const companyDates = Object.fromEntries(dateKeys.map(key => [key, date(dates[key] ?? "")]));
   const drivers = list(row.drivers ?? [], 100).map(driver => ({
     name: value(driver.name, 120), state: value(driver.state, 30),
+    cdlNumber: value(driver.cdlNumber ?? "", 60),
     licenseClass: choice(driver.licenseClass ?? "", ["", "A", "B", "C", "other", "unsure"]),
     licenseExpiration: date(driver.licenseExpiration ?? ""),
     medicalExpiration: date(driver.medicalExpiration ?? ""),

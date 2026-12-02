@@ -244,8 +244,8 @@ export const compliancePages: CompliancePage[] = [
       {
         heading: "License and decals",
         paragraphs: [
-          "An IFTA license and decals run on a calendar-year cycle. Renewal season begins before the new year, and the agreement provides a grace period for properly renewed carriers while new credentials are being displayed.",
-          "The grace period does not fix delinquent returns or an account that was not renewed in good standing."
+          "An IFTA license and decals run on a calendar-year cycle. File the renewal with your base jurisdiction by December 31, or confirm automatic renewal. Check for an earlier local cutoff.",
+          "January and February give timely renewing carriers extra time to display the new license and decals. This is not extra time to submit the renewal application."
         ]
       },
       {

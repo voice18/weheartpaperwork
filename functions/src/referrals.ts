@@ -77,12 +77,15 @@ export const getReferralCode = onCall(
               );
             }
 
+            if (!normalizedUsdot(carrierSnapshot.data()?.usdotNumber))
+              throw new HttpsError("failed-precondition", "Add your company's USDOT number in Settings before sharing a referral link.");
+
 
             const billingStatus = carrierSnapshot.data()?.billing?.status;
             if (carrierSnapshot.data()?.deletingAccount || carrierSnapshot.data()?.referralProgramSuspended) {
               throw new HttpsError("failed-precondition", "Referral participation is under review or closing.");
             }
-            if (billingStatus !== "active" && billingStatus !== "trialing") {
+            if (billingStatus !== "active" && billingStatus !== "trialing" && billingStatus !== "free") {
               throw new HttpsError(
                 "failed-precondition",
                 "Referral rewards require an active account in good standing."
@@ -139,6 +142,14 @@ export const getReferralCode = onCall(
                   "failed-precondition",
                   "Referral rewards are not active for this account."
                 );
+              }
+
+              if (ownerSnapshot.data()?.termsVersion !== REFERRAL_TERMS_VERSION) {
+                if (request.data?.acceptTerms !== true)
+                  throw new HttpsError("failed-precondition", "Accept the current Referral Rewards terms before sharing this code.");
+                const acceptedAt = admin.firestore.FieldValue.serverTimestamp();
+                transaction.update(ownerRef, { termsVersion: REFERRAL_TERMS_VERSION, termsAcceptedAt: acceptedAt });
+                transaction.update(existingCodeRef, { termsVersion: REFERRAL_TERMS_VERSION, termsAcceptedAt: acceptedAt });
               }
 
               return storedCode;
@@ -455,7 +466,7 @@ export const claimReferral = onCall(
         }
 
         const referrerBillingStatus = referrerData?.billing?.status;
-        if (referrerBillingStatus !== "active" && referrerBillingStatus !== "trialing") {
+        if (referrerBillingStatus !== "active" && referrerBillingStatus !== "trialing" && referrerBillingStatus !== "free") {
           throw new HttpsError(
             "failed-precondition",
             "The referring company is not currently eligible for referral rewards."

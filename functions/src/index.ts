@@ -26,7 +26,7 @@ import { recordReferralParticipation } from "./referralEligibility";
 import { isLiveAppSubscription, isManagedSubscription } from "./subscriptionKinds";
 import { blocksAppOnlyCheckoutForManagedSignup, handleManagedCheckout, managedItems, scheduleManagedCancellation, syncManagedSubscription } from "./managedQuotes";
 import { quoteUsesCurrentManagedRates } from "./managedPricing";
-import { handleFreeSetupV2Checkout, handleServicePlanV2Checkout, syncServicePlanV2Subscription } from "./servicePlansV2";
+import { handleDqFileV2Checkout, handleFreeSetupV2Checkout, handleServicePlanV2Checkout, syncServicePlanV2Subscription } from "./servicePlansV2";
 import { managedIntake } from "./managedIntake";
 import { managedRoster } from "./managedRoster";
 import { requireManagedSupportAvailable } from "./managedRollout";
@@ -2962,6 +2962,11 @@ if (eventClaimed === "busy") {
         const session =
           event.data.object as Stripe.Checkout.Session;
 
+        if (session.metadata?.serviceKind === "dq_file_v2") {
+          await handleDqFileV2Checkout(session);
+          break;
+        }
+
         if (session.metadata?.serviceKind === "free_setup_v2") {
           await handleFreeSetupV2Checkout(session);
           break;
@@ -3276,6 +3281,7 @@ export { getServicePlanV2, requestServicePlanV2, setCustomServicePlanPriceV2,
   createServicePlanCheckoutV2, createServicePlanPortalV2, endServicePlanV2,
   startServicePlanV2, initializeServicePlanV2UnitScope, reviewServicePlanV2Unit, enterServicePlanIntakeV2,
   listServicePlansV2, createFreeSetupCheckoutV2,
+  listDqFileOrdersV2, createDqFileCheckoutV2, completeDqFileOrderV2,
   listFreeSetupRequestsV2, completeFreeSetupWorkV2, addFreeSetupUnitV2,
   reconcileServicePlanTierV2, reconcileServicePlanTierOnDriverChangeV2,
   reconcileServicePlanTiersDailyV2 } from "./servicePlansV2";

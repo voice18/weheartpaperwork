@@ -331,12 +331,16 @@ export const createServicePlanCheckoutV2 = onCall({ region: "us-central1", secre
     price_data: { currency: "usd", unit_amount: price.monthlyCents,
       recurring: { interval: "month" },
       product_data: { name: row.plan === "assisted" ? "Assisted Tracking" : "Managed Compliance",
+        description: "Our support and tracking work. Outside records, exams, and filing fees may cost extra.",
         metadata: { serviceKind: "service_plan_v2", plan: row.plan } } }, quantity: 1,
   }];
   if (price.setupCents) lineItems.push({ price_data: { currency: "usd",
-    unit_amount: price.setupCents, product_data: { name: "One-time account setup" } }, quantity: 1 });
+    unit_amount: price.setupCents, product_data: { name: "One-time account setup",
+      metadata: { serviceKind: "service_plan_v2_setup" } } }, quantity: 1 });
   if (price.dqFileCents) lineItems.push({ price_data: { currency: "usd",
-    unit_amount: 9900, product_data: { name: "Driver qualification file preparation" } },
+    unit_amount: 9900, product_data: { name: "Driver qualification file preparation",
+      description: "Our preparation work only. Outside records and filing fees may cost extra.",
+      metadata: { serviceKind: "dq_file_v2" } } },
     quantity: price.dqFileCents / 9900 });
   const returnToken = randomUUID();
   const session = await stripe.checkout.sessions.create({
@@ -1124,3 +1128,130 @@ export async function handleFreeSetupV2Checkout(session: Stripe.Checkout.Session
     });
   });
 }
+
+/** A one-time DQ-file purchase for a driver already on the customer's dashboard. */
+export const listDqFileOrdersV2 = onCall({ region: "us-central1" }, async request => {
+  stagingOnly();
+  const actor = uid(request.auth);
+  if (request.data?.owner === true) {
+    owner(request.auth);
+    const cursor = request.data?.cursor === undefined ? null : request.data.cursor;
+    if (cursor !== null && (typeof cursor !== "string" || !/^[A-Za-z0-9_-]{3,257}$/.test(cursor)))
+      throw new HttpsError("invalid-argument", "Invalid order page.");
+    let query = db().collection("dqFileOrdersV2").where("status", "==", "paid")
+      .orderBy(admin.firestore.FieldPath.documentId()).limit(51);
+    if (cursor) query = query.startAfter(cursor);
+    const orders = await query.get();
+    return { orders: orders.docs.slice(0, 50).map(row => ({ id: row.id, ...row.data(),
+      paidAtMillis: row.data().paidAt?.toMillis?.() ?? null })),
+      nextCursor: orders.size > 50 ? orders.docs[49].id : null };
+  }
+  const carrier = await db().collection("carriers").doc(actor).get();
+  if (!carrier.exists || carrier.data()?.deletingAccount === true)
+    throw new HttpsError("failed-precondition", "This company account is unavailable.");
+  const [drivers, orders] = await Promise.all([
+    carrier.ref.collection("drivers").get(),
+    db().collection("dqFileOrdersV2").where("carrierId", "==", actor).get(),
+  ]);
+  return { drivers: drivers.docs.filter(row => row.data().status !== "inactive")
+    .map(row => ({ id: row.id, name: String(row.data().name || "Driver") })),
+    orders: orders.docs.map(row => ({ id: row.id, driverId: row.data().driverId,
+      driverName: row.data().driverName, status: row.data().status,
+      paidAtMillis: row.data().paidAt?.toMillis?.() ?? null })) };
+});
+
+export const createDqFileCheckoutV2 = onCall({ region: "us-central1", secrets: [stripeSecretKey] }, async request => {
+  stagingOnly();
+  const carrierId = uid(request.auth);
+  const driverId = id(request.data?.driverId);
+  const stripe = testStripe();
+  const carrierRef = db().collection("carriers").doc(carrierId);
+  const [carrier, driver] = await Promise.all([carrierRef.get(), carrierRef.collection("drivers").doc(driverId).get()]);
+  if (!carrier.exists || carrier.data()?.deletingAccount === true ||
+      carrier.data()?.onboardingComplete !== true ||
+      !["free", "active", "trialing"].includes(String(carrier.data()?.billing?.status)))
+    throw new HttpsError("failed-precondition", "An active company account is required.");
+  if (!driver.exists || driver.data()?.status === "inactive")
+    throw new HttpsError("failed-precondition", "Choose an active driver on your dashboard.");
+  const orderRef = db().collection("dqFileOrdersV2").doc(`${carrierId}_${driverId}`);
+  const previous = await orderRef.get();
+  if (["paid", "complete"].includes(String(previous.data()?.status)))
+    throw new HttpsError("failed-precondition", "DQ-file preparation for this driver was already purchased. Contact us if you need another file.");
+  let generation = Number(previous.data()?.generation || 0);
+  if (typeof previous.data()?.checkoutSessionId === "string") {
+    const old = await stripe.checkout.sessions.retrieve(previous.data()!.checkoutSessionId);
+    if (old.status === "open" && old.url) return { url: old.url };
+    if (old.status === "complete")
+      throw new HttpsError("failed-precondition", "Your payment is processing. Refresh the order status before trying again.");
+    generation += 1;
+  }
+  const base = approvedCheckoutReturnBaseUrl(request.data?.returnOrigin, projectId());
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment", client_reference_id: carrierId,
+    customer_email: String(request.auth?.token.email || ""),
+    line_items: [{ price_data: { currency: "usd", unit_amount: 9900,
+      product_data: { name: "Driver qualification file preparation",
+        description: "Our preparation work only. Outside records and filing fees may cost extra.",
+        metadata: { serviceKind: "dq_file_v2" } } }, quantity: 1 }],
+    metadata: { serviceKind: "dq_file_v2", carrierId, driverId, orderId: orderRef.id },
+    success_url: `${base}/dq-file-setup?checkout=success&driverId=${driverId}`,
+    cancel_url: `${base}/dq-file-setup?checkout=cancel&driverId=${driverId}`,
+  }, { idempotencyKey: `dq_file_v2_${orderRef.id}_${generation}` });
+  if (!session.url || !session.id.startsWith(stripeModeForProject(projectId()).sessionPrefix))
+    throw new HttpsError("internal", "Checkout payment mode does not match this site.");
+  await orderRef.set({ carrierId, driverId, driverName: String(driver.data()?.name || "Driver"),
+    companyName: String(carrier.data()?.companyName || "Company"),
+    contactEmail: String(request.auth?.token.email || ""),
+    contactPhone: String(carrier.data()?.phoneNumber || ""), status: "checkout_open",
+    amountCents: 9900, generation, checkoutSessionId: session.id,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+  return { url: session.url };
+});
+
+export async function handleDqFileV2Checkout(session: Stripe.Checkout.Session): Promise<void> {
+  if (session.metadata?.serviceKind !== "dq_file_v2") return;
+  const carrierId = id(session.metadata.carrierId);
+  const driverId = id(session.metadata.driverId);
+  const orderId = `${carrierId}_${driverId}`;
+  if (session.metadata.orderId !== orderId || session.mode !== "payment" ||
+      session.payment_status !== "paid" || session.amount_total !== 9900 ||
+      session.client_reference_id !== carrierId)
+    throw new Error("DQ-file checkout does not match the paid $99 order.");
+  const orderRef = db().collection("dqFileOrdersV2").doc(orderId);
+  await db().runTransaction(async tx => {
+    const order = await tx.get(orderRef);
+    if (["paid", "complete"].includes(String(order.data()?.status)) &&
+        order.data()?.checkoutSessionId === session.id) return;
+    if (order.data()?.status !== "checkout_open" || order.data()?.checkoutSessionId !== session.id ||
+        order.data()?.driverId !== driverId || order.data()?.carrierId !== carrierId)
+      throw new Error("DQ-file checkout was not recorded for this driver.");
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(orderRef, { status: "paid", paidAt: now, updatedAt: now });
+    tx.create(db().collection("mail").doc(`dq_file_v2_paid_${session.id}`), {
+      to: ["aaron@weheartpaperwork.com"], category: "dq_file_payment",
+      message: { subject: `DQ file purchased: ${order.data()?.companyName || carrierId}`,
+        text: `A customer paid $99 for a DQ file for ${order.data()?.driverName || "a driver"}. Open the owner service-plan page to review the order. Account: ${carrierId}` },
+      createdAt: now,
+    });
+  });
+}
+
+export const completeDqFileOrderV2 = onCall({ region: "us-central1" }, async request => {
+  stagingOnly();
+  const actor = owner(request.auth);
+  const orderId = request.data?.orderId;
+  if (typeof orderId !== "string" || !/^[A-Za-z0-9_-]{3,257}$/.test(orderId))
+    throw new HttpsError("invalid-argument", "Choose a valid DQ-file order.");
+  const note = typeof request.data?.note === "string" ? request.data.note.trim().slice(0, 500) : "";
+  if (note.length < 12) throw new HttpsError("invalid-argument", "Record what was prepared and how the file was delivered.");
+  const orderRef = db().collection("dqFileOrdersV2").doc(orderId);
+  await db().runTransaction(async tx => {
+    const order = await tx.get(orderRef);
+    if (order.data()?.status !== "paid")
+      throw new HttpsError("failed-precondition", "Only a paid, unfinished DQ-file order can be completed.");
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(orderRef, { status: "complete", completionNote: note,
+      completedAt: now, completedBy: actor, updatedAt: now });
+  });
+  return { completed: true };
+});

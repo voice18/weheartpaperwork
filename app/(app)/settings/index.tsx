@@ -90,6 +90,7 @@ export default function SettingsScreen() {
 
   const [referralCode, setReferralCode] =
   useState("");
+  const [referralError, setReferralError] = useState("");
 
   const [loadingReferralCode, setLoadingReferralCode] =
     useState(false);
@@ -99,6 +100,7 @@ export default function SettingsScreen() {
   const [rewardDetails, setRewardDetails] = useState<{
     accountingActive: boolean;
     payoutsActive: boolean;
+    directReferralCount: number;
     pendingCents: number;
     heldCents: number;
     availableCents: number;
@@ -111,12 +113,13 @@ export default function SettingsScreen() {
     try {
       const result = await httpsCallable<Record<string, never>, {
         accountingActive: boolean; payoutsActive: boolean;
-        summary: { pendingCents: number; heldCents: number; availableCents: number; reservedCents: number; paidCents: number };
+        summary: { directReferralCount: number; pendingCents: number; heldCents: number; availableCents: number; reservedCents: number; paidCents: number };
       }>(functions, "getReferralDashboard")({});
       const data = result.data;
       setRewardDetails({
         accountingActive: data.accountingActive,
         payoutsActive: data.payoutsActive,
+        directReferralCount: data.summary.directReferralCount,
         pendingCents: data.summary.pendingCents,
         heldCents: data.summary.heldCents,
         availableCents: data.summary.availableCents,
@@ -229,6 +232,7 @@ const setUsdotInStore = useComplianceStore((state) => state.setUsdot);
 
 const [usdotModalOpen, setUsdotModalOpen] = useState(false);
 const [usdotDraft, setUsdotDraft] = useState("");
+const [usdotError, setUsdotError] = useState("");
 const [savingUsdot, setSavingUsdot] = useState(false);
 
 const [usdotNumber, setUsdotNumber] = useState("");
@@ -419,6 +423,7 @@ const saveCompanyName = async () => {
 
 const openUsdotEditor = () => {
   setUsdotDraft(usdotNumber);
+  setUsdotError("");
   setUsdotModalOpen(true);
 };
 
@@ -427,15 +432,12 @@ const saveUsdotNumber = async () => {
   const cleanedNumber = usdotDraft.replace(/\D/g, "");
 
   if (!user) {
-    Alert.alert("Not signed in", "Please log in again.");
+    setUsdotError("Sign in again before saving your USDOT number.");
     return;
   }
 
   if (!cleanedNumber) {
-    Alert.alert(
-      "USDOT number required",
-      "Enter your USDOT number before saving."
-    );
+    setUsdotError("Enter your USDOT number before saving.");
     return;
   }
 
@@ -446,14 +448,12 @@ const saveUsdotNumber = async () => {
     await setUsdotInStore(cleanedNumber);
 
     setUsdotNumber(cleanedNumber);
+    setUsdotError("");
+    setReferralError("");
     setUsdotModalOpen(false);
   } catch (error) {
     console.log("USDOT save failed:", error);
-
-    Alert.alert(
-      "Unable to save",
-      "Your USDOT number could not be updated."
-    );
+    setUsdotError(error instanceof Error ? error.message : "Your USDOT number could not be updated.");
   } finally {
     setSavingUsdot(false);
   }
@@ -912,16 +912,18 @@ const handleChangePassword = () => {
 
 const loadReferralCode =
   async (): Promise<string | null> => {
-    if (referralCode) {
-      return referralCode;
+    if (loadingReferralCode) {
+      return null;
     }
 
-    if (loadingReferralCode) {
+    if (!/^\d{1,8}$/.test(usdotNumber.trim())) {
+      setReferralError("Add and save your USDOT number in Company settings above, then get your referral code.");
       return null;
     }
 
     try {
       setLoadingReferralCode(true);
+      setReferralError("");
 
       const getReferralCode = httpsCallable<
         { acceptTerms: boolean },
@@ -943,6 +945,7 @@ const loadReferralCode =
       }
 
       setReferralCode(result.data.code);
+      setReferralError("");
 
       return result.data.code;
     } catch (error: any) {
@@ -951,12 +954,9 @@ const loadReferralCode =
         error
       );
 
-      Alert.alert(
-        "Unable to load referral code",
-        typeof error?.message === "string"
-          ? error.message
-          : "Please try again."
-      );
+      const detail = typeof error?.message === "string" ? error.message : "Please try again.";
+      setReferralError(detail);
+      if (Platform.OS !== "web") Alert.alert("Unable to load referral code", detail);
 
       return null;
     } finally {
@@ -964,7 +964,7 @@ const loadReferralCode =
     }
   };
   const handleShareReferralLink = async () => {
-  const code = referralCode || await loadReferralCode();
+  const code = await loadReferralCode();
   if (!code) return;
 
   const referralBaseUrl =
@@ -1505,6 +1505,9 @@ const trialEndLabel = (() => {
           {Platform.OS === "web" && <SettingsRow label="Assisted Tracking or Managed Support"
             value="Review your plan, quote, and setup"
             onPress={() => router.push({ pathname: "/(app)/service-plan" as any, params: { from: "settings" } })} />}
+          {Platform.OS === "web" && <SettingsRow label="Prepare a driver's DQ file"
+            value="$99 once per driver · no change to your monthly plan"
+            onPress={() => router.push("/(app)/dq-file-setup" as any)} />}
           {Platform.OS === "web" && managedBilling?.servicePlanVersion !== 2 && <SettingsRow label="Optional account setup"
             value="A one-time $99 service · no monthly app charge"
             showDivider={false}
@@ -1588,11 +1591,16 @@ const trialEndLabel = (() => {
                 }
           }
         />
+        {!!referralError && <Text style={{ paddingHorizontal: 16, paddingBottom: 12, color: "#B03826" }}>{referralError}</Text>}
 
-        {Platform.OS === "web" && <SettingsRow label="Referral terms — creating a code accepts them" onPress={() => router.push("/referrals")} />}
+        <SettingsRow label="Referral terms — getting a code accepts them"
+          onPress={() => Platform.OS === "web" ? router.push("/referrals")
+            : void Linking.openURL(isStaging
+              ? "https://weheartpaperwork-staging.web.app/referrals"
+              : "https://weheartpaperwork.com/referrals")} />
         {Platform.OS === "web" && <SettingsRow label="Rewards and payout balances" value={rewardSummary} onPress={() => { void loadRewardSummary(); }} />}
         <Text style={{ padding: 16, color: "#555", fontSize: 13, lineHeight: 18 }}>
-          Your shared message discloses that you may receive a referral reward. Creating a code accepts the Referral Rewards terms. Rewards apply only to direct qualifying referrals.
+          Your shared message discloses that you may receive a referral reward. Getting or sharing a code accepts the current Referral Rewards terms. Rewards apply only to direct qualifying referrals.
         </Text>
 
         <SettingsRow
@@ -1774,6 +1782,7 @@ const trialEndLabel = (() => {
         editable={!savingUsdot}
         style={styles.modalInput}
       />
+      {!!usdotError && <Text style={{ color: "#B03826" }}>{usdotError}</Text>}
 
       <View style={styles.modalActions}>
         <TouchableOpacity
@@ -1941,6 +1950,10 @@ const trialEndLabel = (() => {
         <Text style={styles.modalDescription}>Loading your referral balances…</Text>
       ) : rewardDetails ? (
         <>
+          <View style={styles.rewardBalanceRow}>
+            <Text style={styles.rewardBalanceLabel}>Companies referred</Text>
+            <Text style={styles.rewardBalanceAmount}>{rewardDetails.directReferralCount}</Text>
+          </View>
           {[
             ["Pending (30-day hold)", rewardDetails.pendingCents],
             ["Under review", rewardDetails.heldCents],

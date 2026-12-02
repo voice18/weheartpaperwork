@@ -23,12 +23,28 @@ export async function recordReferralParticipation(db: FirebaseFirestore.Firestor
   });
 }
 
-export async function eligibilityAt(db: FirebaseFirestore.Firestore, carrierId: string, paidAt: number): Promise<"eligible" | "ineligible" | "unknown"> {
+export async function eligibilityAt(db: FirebaseFirestore.Firestore, carrierId: string, paidAt: number,
+  allowFree = false, paidFirstInvoice = false): Promise<"eligible" | "ineligible" | "unknown"> {
   const closure = (await db.collection("referralAccountClosures").doc(carrierId).get()).data();
   if (closure?.closedAt?.toMillis() <= paidAt) return "ineligible";
+  // The new Free app has no Stripe subscription events. Its server-recorded
+  // activation time is the evidence that the referrer had an active account.
+  if (allowFree) {
+    const participation = (await db.collection("referralFreeParticipation").doc(carrierId).get()).data();
+    const recorded = participation?.startedAt?.toMillis?.();
+    if (Number.isFinite(recorded) && recorded <= paidAt) return "eligible";
+    // Existing Free accounts may predate the separate durable audit record.
+    const carrier = (await db.collection("carriers").doc(carrierId).get()).data();
+    const started = carrier?.billing?.freeStartedAt?.toMillis?.();
+    if (Number.isFinite(started) && started <= paidAt) return "eligible";
+  }
   const history = await db.collection("referralParticipationEvents").where("carrierId", "==", carrierId)
     .where("effectiveAt", "<=", admin.firestore.Timestamp.fromMillis(paidAt)).orderBy("effectiveAt", "desc").limit(500).get();
-  if (history.empty || history.size === 500) return "unknown";
+  // Stripe can mark the first subscription invoice paid before emitting the
+  // subscription-created event. A paid first invoice with matching carrier
+  // metadata proves the referred carrier participated at that payment time.
+  if (history.empty) return paidFirstInvoice ? "eligible" : "unknown";
+  if (history.size === 500) return "unknown";
   const latest = new Map<string, { time: number; status: string; ambiguous: boolean }>();
   for (const doc of history.docs) {
     const row = doc.data(), time = row.effectiveAt.toMillis();

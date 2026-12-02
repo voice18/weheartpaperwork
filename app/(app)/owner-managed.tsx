@@ -17,6 +17,70 @@ import { collection, onSnapshot } from "firebase/firestore";
 type Areas = { company: boolean; drivers: boolean; fleet: boolean };
 type Contact = { accountEmail: string; preferredEmail: string; preferredPhone: string;
   accountPhone: string; textPermission: boolean | null };
+type PaidIntake = { company: Record<string, string>; companyDates: Record<string, string>;
+  recordSource?: string; recordLocation?: string; priority?: string; customDeadlines?: string;
+  alertChannel?: string; changeReporting?: string; notes?: string;
+  drivers?: { name: string; state: string; cdlNumber: string; licenseClass: string;
+    licenseExpiration: string; medicalExpiration: string; lastMvrReview: string; lastClearinghouseQuery: string }[];
+  vehicles?: { type: string; unitNumber: string; vin: string; registrationType: string;
+    usesCompanyIrpDate: boolean; registrationPermanent: boolean;
+    registrationExpiration: string; inspectionDate: string }[];
+  dq?: { driverName: string; contact: string; ownerOperator: string; roadTest: string;
+    medicalEvidence: string; specialMedical: string; existingFile: string }[] };
+const COMPANY_INTAKE_KEYS: Record<string, string> = {
+  mcs150: "mcs150", form2290: "form2290Annual", fmcsaPortal: "fmcsa-portal",
+  ucr: "ucr", iftaLicense: "ifta", iftaReturn: "ifta-quarterly",
+  irp: "irp", insurance: "insurance", consortium: "drug", boc3: "boc3",
+};
+const COMPANY_INTAKE_LABELS: Record<string, string> = {
+  mcs150: "MCS-150 / USDOT update", form2290: "Form 2290", fmcsaPortal: "FMCSA Portal",
+  ucr: "UCR registration", iftaLicense: "IFTA license renewal", iftaReturn: "Quarterly IFTA return",
+  irp: "IRP registration", insurance: "Commercial auto insurance",
+  consortium: "Drug and alcohol consortium", boc3: "BOC-3",
+};
+const COMPANY_INTAKE_STATUS: Record<string, string> = {
+  yes: "Customer says current / done", no: "Customer says needs work",
+  unsure: "Customer is not sure", na: "Customer says does not apply",
+};
+const sameIntakeName = (a: string, b: string) =>
+  a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
+function customerAnswerForItem(item: Item, intake: PaidIntake | null): { date: string; summary: string } | null {
+  if (!intake) return null;
+  const parts = item.key.split(":");
+  if (parts[0] === "company") {
+    const key = Object.keys(COMPANY_INTAKE_KEYS).find(value => COMPANY_INTAKE_KEYS[value] === parts[1]);
+    return key && (intake.company?.[key] || intake.companyDates?.[key])
+      ? { date: intake.companyDates?.[key] || "", summary: COMPANY_INTAKE_STATUS[intake.company?.[key]] || "No status selected" } : null;
+  }
+  if (parts[0] === "driver") {
+    if (!['cdl', 'medical', 'mvr', 'clearinghouse'].includes(parts[2])) return null;
+    const name = item.label.split(" · ")[0];
+    const matches = (intake.drivers || []).filter(row => sameIntakeName(row.name, name));
+    if (matches.length !== 1) return null;
+    const row = matches[0];
+    const field = ({ cdl: "licenseExpiration", medical: "medicalExpiration",
+      mvr: "lastMvrReview", clearinghouse: "lastClearinghouseQuery" } as const)[parts[2] as "cdl" | "medical" | "mvr" | "clearinghouse"];
+    const summary = ({ cdl: "CDL expiration", medical: "Medical qualification expiration",
+      mvr: "Last annual MVR review", clearinghouse: "Last Clearinghouse query" } as const)[parts[2] as "cdl" | "medical" | "mvr" | "clearinghouse"];
+    return { date: field ? row[field] || "" : "",
+      summary: summary || "Driver record" };
+  }
+  if (parts[0] === "fleet") {
+    if (!['registration', 'inspection'].includes(parts[2])) return null;
+    const match = /^(Truck|Trailer) (.*?) · /.exec(item.label);
+    if (!match) return null;
+    const matches = (intake.vehicles || []).filter(row => row.type === match[1].toLowerCase() &&
+      sameIntakeName(row.unitNumber, match[2]));
+    if (matches.length !== 1) return null;
+    const row = matches[0];
+    const date = parts[2] === "inspection" ? row.inspectionDate || ""
+      : parts[2] === "registration" ? row.registrationPermanent ? ""
+        : row.usesCompanyIrpDate ? intake.companyDates?.irp || "" : row.registrationExpiration || "" : "";
+    return { date, summary: `VIN/serial ${row.vin || "not provided"} · ${row.registrationPermanent
+      ? "permanent registration" : row.usesCompanyIrpDate ? "uses Company IRP date" : row.registrationType || "registration type unknown"}` };
+  }
+  return null;
+}
 type Counts = { overdue: number; due30: number; due90: number; needsInfo: number; waiting: number };
 type Highlight = { label: string; dueDate: string | null; issue: string | null };
 type Highlights = Record<QueueFilter, Highlight | null>;
@@ -248,6 +312,7 @@ export default function OwnerManaged() {
   const scrollRef = useRef<ScrollView>(null);
   const detailPosition = useRef(0);
   const focusDetail = useRef(false);
+  const paidIntakeRef = useRef<{ carrierId: string; answers: PaidIntake | null } | null>(null);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("overdue");
   const [visibleCompanies, setVisibleCompanies] = useState(10);
   const [showDirectory, setShowDirectory] = useState(false);
@@ -277,6 +342,7 @@ export default function OwnerManaged() {
   const [effectiveDate, setEffectiveDate] = useState(currentDate);
   const [consentReference, setConsentReference] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [paidIntake, setPaidIntake] = useState<PaidIntake | null>(null);
   const detailId = useRef<string | null>(null);
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
   const [unitAgreements, setUnitAgreements] = useState<Record<string, string>>({});
@@ -351,14 +417,26 @@ export default function OwnerManaged() {
     try {
       const result = await call<Detail>("getManagedServiceAccount", { carrierId,
         setupOnly: linkedSetupOnly === "1" && carrierId === linkedCarrierId });
+      let intake: PaidIntake | null = null;
+      if (result.coverage.servicePlanVersion === 2 || result.setupOnly) {
+        try {
+          const saved = await call<{ answers: PaidIntake | null }>("getPaidOnboardingV2", { carrierId });
+          intake = saved.answers;
+        } catch { /* The work queue remains available if setup answers cannot load. */ }
+      }
       const sameCompany = detailId.current === result.carrierId;
       detailId.current = result.carrierId;
       setDetail(result);
+      setPaidIntake(intake);
+      paidIntakeRef.current = { carrierId: result.carrierId, answers: intake };
       setExpandedItems(previous => sameCompany ? previous : {});
       if (!sameCompany) setCompletionDates({});
       setCandidate(null);
       setShowSetup(setup);
-      setItemDates(Object.fromEntries(result.items.map(item => [item.key, isoToInput(item.sourceInputDate || "")])));
+      setItemDates(Object.fromEntries(result.items.map(item => {
+        const customerDate = customerAnswerForItem(item, intake)?.date || "";
+        return [item.key, isoToInput(item.sourceInputDate || customerDate || "")];
+      })));
       setAccounts(previous => previous.map(row => row.carrierId === result.carrierId
         ? { ...row, counts: result.counts, itemCount: result.items.length,
           pendingCustomCount: result.pendingCustom.length,
@@ -451,8 +529,10 @@ export default function OwnerManaged() {
             : previous.filter(v => v.carrierId !== carrierId));
           if (detailId.current === carrierId) {
             setDetail(result);
-            setItemDates(Object.fromEntries(result.items.map(item => [item.key, isoToInput(item.sourceInputDate || "")])));
-            setItemNotes({});
+            const intake = paidIntakeRef.current?.carrierId === carrierId
+              ? paidIntakeRef.current.answers : null;
+            setItemDates(Object.fromEntries(result.items.map(item => [item.key,
+              isoToInput(item.sourceInputDate || customerAnswerForItem(item, intake)?.date || "")])));
             setMessage(previous => previous.startsWith("Verified date saved")
               ? previous : "Company data refreshed. Review current dates before logging work.");
           }
@@ -1138,10 +1218,48 @@ export default function OwnerManaged() {
         if (!detail.coverage.areas[area]) return null;
         const list = detail.items.filter(item => item.area === area).sort(customerOrder);
         return <View key={area}><Text style={styles.subheading}>{AREA_LABEL[area]}</Text>
+          {area === "company" && (detail.coverage.servicePlanVersion === 2 || detail.setupOnly) &&
+            <View style={styles.item}>
+              <Text style={styles.accountTitle}>Customer's Company setup answers</Text>
+              <Text style={styles.help}>These answers are not verified Company records. Customer dates appear in blank entry fields below, but nothing is saved until you check the source, add a verification note, and save each date. A “current / done” answer does not mark a filing complete.</Text>
+              {paidIntake && Object.entries(paidIntake.company || {}).some(([, value]) => !!value)
+                ? Object.entries(paidIntake.company).filter(([, value]) => !!value).map(([key, value]) =>
+                  <Text key={key} style={styles.small}>{COMPANY_INTAKE_LABELS[key] || key}: {COMPANY_INTAKE_STATUS[value] || value}
+                    {paidIntake.companyDates?.[key] ? ` · ${isoToInput(paidIntake.companyDates[key])}` : ""}</Text>)
+                : <Text style={styles.small}>No Company answers submitted yet.</Text>}
+              {(!!paidIntake?.recordSource || !!paidIntake?.recordLocation) && <Text style={styles.small}>Records: {paidIntake.recordSource || "not selected"} · {paidIntake.recordLocation || "location not provided"}</Text>}
+              {!!paidIntake?.priority && <Text style={styles.small}>Needs attention first: {paidIntake.priority}</Text>}
+              {!!paidIntake?.customDeadlines && <Text style={styles.small}>Other deadlines: {paidIntake.customDeadlines}</Text>}
+              {!!paidIntake?.alertChannel && <Text style={styles.small}>Preferred contact: {paidIntake.alertChannel}</Text>}
+              {!!paidIntake?.changeReporting && <Text style={styles.small}>Roster changes: {paidIntake.changeReporting === "company_tells_us" ? "Customer will tell us" : "Discuss system connection"}</Text>}
+              {!!paidIntake?.notes && <Text style={styles.small}>Other notes: {paidIntake.notes}</Text>}
+            </View>}
+          {area === "drivers" && paidIntake && (paidIntake.drivers?.length || paidIntake.dq?.length) ?
+            <View style={styles.item}>
+              <Text style={styles.accountTitle}>Customer's Driver setup answers</Text>
+              <Text style={styles.help}>These are customer answers. Check each source and save a verified date under the matching requirement below.</Text>
+              {(paidIntake.drivers || []).map((row, index) => <Text key={`driver-${index}`} style={styles.small}>
+                {row.name}: CDL {row.cdlNumber || "not provided"} · {row.state || "state unknown"} {row.licenseClass || "class unknown"} · CDL expires {isoToInput(row.licenseExpiration) || "unknown"} · medical expires {isoToInput(row.medicalExpiration) || "unknown"} · last MVR review {isoToInput(row.lastMvrReview) || "unknown"} · last Clearinghouse query {isoToInput(row.lastClearinghouseQuery) || "unknown"}
+              </Text>)}
+              {(paidIntake.dq || []).map((row, index) => <Text key={`dq-${index}`} style={styles.small}>
+                DQ · {row.driverName}: contact {row.contact || "not provided"} · owner-operator {row.ownerOperator} · existing file {row.existingFile} · road test {row.roadTest} · medical evidence {row.medicalEvidence} · medical variance {row.specialMedical}
+              </Text>)}
+            </View> : null}
+          {area === "fleet" && paidIntake?.vehicles?.length ? <View style={styles.item}>
+            <Text style={styles.accountTitle}>Customer's Fleet setup answers</Text>
+            <Text style={styles.help}>Check registration and inspection records before saving any date below.</Text>
+            {paidIntake.vehicles.map((row, index) => <Text key={`fleet-${index}`} style={styles.small}>
+              {row.type} {row.unitNumber}: VIN/serial {row.vin || "not provided"} · {row.registrationPermanent ? "permanent registration" : row.usesCompanyIrpDate ? "uses Company IRP date" : `${row.registrationType || "registration type unknown"} registration ${isoToInput(row.registrationExpiration) || "unknown"}`} · inspection due {isoToInput(row.inspectionDate) || "unknown"}
+            </Text>)}
+          </View> : null}
           {list.length === 0 && <Text style={styles.help}>{area === "drivers" ? "No active drivers on this account." : area === "fleet" ? "No active trucks or trailers on this account." : "No Company requirements to show."}</Text>}
           {list.map(item => <View key={item.key} style={styles.item}>
             <Text style={[styles.urgency, { color: urgency(item).color }]}>{urgency(item).label}</Text>
             <Text style={styles.accountTitle}>{item.label}</Text>
+            {customerAnswerForItem(item, paidIntake) && <Text style={styles.small}>
+              Customer answer: {customerAnswerForItem(item, paidIntake)!.summary}
+              {customerAnswerForItem(item, paidIntake)!.date ? ` · ${isoToInput(customerAnswerForItem(item, paidIntake)!.date)}` : " · no date provided"}. Verify before saving.
+            </Text>}
             <Text style={styles.small}>{item.form2290Truck && item.status === "completed" ? "Schedule 1 recorded for this truck and tax year" : item.status === "not_applicable" ? "Not applicable · excluded from urgent counts" : item.status === "completed" ? item.key.endsWith(":dq") ? "All eight DQ checks confirmed" : "Completed · view completion history below" : item.dueDate ? "Due " + fmtDate(item.dueDate) + " · " + (item.days! < 0 ? Math.abs(item.days!) + " days overdue" : item.days + " days left") : item.issue || "Date not set"}
               {" · "}{item.status.replaceAll("_", " ")}</Text>
             <Button label={expandedItems[item.key] ? "Hide actions" : detail.setupOnly ? "Review or enter starting record ›" : detail.coverage.serviceLevel === "assisted" ? "View or log work ›" : "Update or log work ›"} subtle

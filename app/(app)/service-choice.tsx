@@ -84,20 +84,20 @@ export default function ServiceChoice() {
         {servicePlansV2Enabled && Platform.OS === "web" && <Pressable accessibilityRole="button" style={styles.option} disabled={working}
           onPress={() => void chooseFreeWithSetup()}>
           <Text style={styles.optionTitle}>Free app + setup help · $99 once</Text>
-          <Text style={styles.body}>We contact you to collect and enter your starting company, driver, and equipment information. No monthly charge; you manage it afterward.</Text>
+          <Text style={styles.body}>We contact you to collect and enter your starting company, driver, and equipment information. Outside records and filing fees may cost extra. No monthly charge; you manage it afterward.</Text>
         </Pressable>}
       </View>
       {servicePlansV2Enabled && Platform.OS === "web" && <Pressable accessibilityRole="button" style={styles.option} disabled={working}
         onPress={() => void choosePaid("assisted")}>
         <Text style={styles.optionTitle}>Get Assisted Tracking</Text>
-        <Text style={styles.body}>You maintain records. We watch deadlines, alert you by service text or phone, and email filing instructions. From $19/month plus one-time $99 setup.</Text>
+        <Text style={styles.body}>You maintain records. We watch deadlines, alert you by service text or phone, and email filing instructions. Outside records and filing fees may cost extra. From $19/month plus one-time $99 setup.</Text>
       </Pressable>}
       {(servicePlansV2Enabled || managedAvailable) && (!servicePlansV2Enabled || Platform.OS === "web") && <Pressable accessibilityRole="button" style={styles.option} disabled={working}
         onPress={() => servicePlansV2Enabled ? void choosePaid("managed")
           : router.replace("/(app)/managed-tracking" as any)}>
         <Text style={styles.optionTitle}>Have us manage deadlines</Text>
         <Text style={styles.body}>{servicePlansV2Enabled
-          ? "We maintain verified tracking records, prepare next steps, and follow up. You complete or authorize filings and pay outside fees. From $48/month plus one-time $99 setup."
+          ? "We maintain verified tracking records, prepare next steps, and follow up. You complete or authorize filings; outside records and filing fees may cost extra. From $48/month plus one-time $99 setup."
           : "Choose Company, Driver and Fleet support. See your exact app and managed price together. Managed signup has no trial."}</Text>
       </Pressable>}
       {Platform.OS !== "web" && !servicePlansV2Enabled && <Text style={styles.body}>Complete your company subscription setup at weheartpaperwork.com, then sign in here.</Text>}

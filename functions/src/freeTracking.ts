@@ -17,16 +17,21 @@ export const activateFreeTracking = onCall({ region: "us-central1" }, async requ
   const carrierRef = db.collection("carriers").doc(id);
   const quoteRef = db.collection("managedServiceQuotes").doc(id);
   const requestRef = db.collection("managedServiceRequests").doc(id);
+  const participationRef = db.collection("referralFreeParticipation").doc(id);
   await db.runTransaction(async tx => {
-    const [carrier, quote, serviceRequest] = await Promise.all([
-      tx.get(carrierRef), tx.get(quoteRef), tx.get(requestRef),
+    const [carrier, quote, serviceRequest, participation] = await Promise.all([
+      tx.get(carrierRef), tx.get(quoteRef), tx.get(requestRef), tx.get(participationRef),
     ]);
     if (!carrier.exists || carrier.data()?.deletingAccount === true ||
         carrier.data()?.onboardingComplete !== true ||
         carrier.data()?.businessUseConfirmed !== true)
       throw new HttpsError("failed-precondition", "Finish your company setup first.");
     const billing = carrier.data()?.billing;
-    if (billing?.status === "free") return;
+    if (billing?.status === "free") {
+      if (!participation.exists) tx.create(participationRef, { carrierId: id,
+        startedAt: billing.freeStartedAt || admin.firestore.FieldValue.serverTimestamp() });
+      return;
+    }
     if (billing?.status || billing?.stripeSubscriptionId || billing?.hasUsedTrial)
       throw new HttpsError("failed-precondition", "This account has billing history. Contact support to move it to Free without changing an existing subscription.");
     if (["quoted", "accepted", "paid_awaiting_start", "active"].includes(String(quote.data()?.status)) ||
@@ -37,6 +42,8 @@ export const activateFreeTracking = onCall({ region: "us-central1" }, async requ
         freeStartedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp() },
     });
+    if (!participation.exists) tx.create(participationRef, { carrierId: id,
+      startedAt: admin.firestore.FieldValue.serverTimestamp() });
   });
   return { status: "free" };
 });

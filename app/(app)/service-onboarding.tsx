@@ -6,7 +6,7 @@ import { functions, servicePlansV2Enabled } from "../../lib/firebase";
 import { formatDateInput, isoToInput, optionalInputToIso } from "../../lib/dateUtils";
 
 type Mode = "setup" | "assisted" | "managed";
-type Driver = { name: string; state: string; licenseClass: string; licenseExpiration: string;
+type Driver = { name: string; state: string; cdlNumber: string; licenseClass: string; licenseExpiration: string;
   medicalExpiration: string; lastMvrReview: string; lastClearinghouseQuery: string };
 type Vehicle = { type: string; unitNumber: string; vin: string; registrationType: string;
   usesCompanyIrpDate: boolean; registrationPermanent: boolean;
@@ -33,7 +33,7 @@ const companyItems: { key: string; label: string; date?: string }[] = [
   { key: "consortium", label: "Drug and alcohol consortium", date: "Membership renewal" },
   { key: "boc3", label: "BOC-3 process agent designation" },
 ];
-const emptyDriver = (name = ""): Driver => ({ name, state: "", licenseClass: "",
+const emptyDriver = (name = ""): Driver => ({ name, state: "", cdlNumber: "", licenseClass: "",
   licenseExpiration: "", medicalExpiration: "", lastMvrReview: "", lastClearinghouseQuery: "" });
 const emptyVehicle = (type = "truck", unitNumber = ""): Vehicle => ({ type, unitNumber, vin: "",
   registrationType: "", usesCompanyIrpDate: false, registrationPermanent: false,
@@ -197,7 +197,7 @@ export default function ServiceOnboarding() {
           {step === 1 && <>
             <Text style={styles.heading}>Company filings and renewals</Text>
             <Text style={styles.body}>These are your current answers, not proof of a completed filing. Leave any item blank if it is already documented in your dashboard; we will verify before updating it.</Text>
-            <Text style={styles.body}>IFTA licenses and decals are issued for a calendar year and expire December 31. Your base jurisdiction handles renewal. Tell us whether you have the current year's credentials; you do not need to enter a date. IRP is separate from IFTA and from an individual truck's plate.</Text>
+            <Text style={styles.body}>IFTA licenses expire December 31. Renew through your base jurisdiction by year-end, unless it confirms automatic renewal. January and February are extra time to display new decals after timely renewal, not to file. Tell us whether you have this year's credentials; no date is needed. IRP and truck plates are separate.</Text>
             {companyItems.map(item => <View key={item.key} style={styles.item}>
               <Choices label={item.label} selected={answers.company[item.key] || ""}
                 options={statusOptions} onSelect={value => change("company", { ...answers.company, [item.key]: value })} />
@@ -214,6 +214,8 @@ export default function ServiceOnboarding() {
             {answers.drivers.map((driver, index) => <View key={index} style={styles.item}>
               <Text style={styles.subheading}>Driver {index + 1}</Text>
               <Field label="Full name" value={driver.name} onChangeText={value => driverField(index, "name", value)} />
+              <Field label="CDL number (if known)" value={driver.cdlNumber}
+                onChangeText={value => driverField(index, "cdlNumber", value)} />
               <View style={styles.row}>
                 <Field label="License state" value={driver.state} onChangeText={value => driverField(index, "state", value)} />
                 <Choices label="License class" selected={driver.licenseClass}
@@ -331,7 +333,7 @@ const styles = StyleSheet.create({
   body: { color: "#55554F", fontSize: 16, lineHeight: 24 },
   progress: { color: "#27500A", fontWeight: "800", fontSize: 16 },
   item: { borderTopWidth: 1, borderColor: "#DDDCD3", paddingTop: 18, gap: 12 },
-  field: { flex: 1, gap: 6 },
+  field: { flexGrow: 1, flexShrink: 0, minWidth: 200, gap: 6 },
   label: { color: "#30302B", fontWeight: "700", fontSize: 15 },
   input: { borderWidth: 1, borderColor: "#BBBDB3", borderRadius: 9, padding: 12, fontSize: 16, minHeight: 48, color: "#1A1915" },
   multiline: { minHeight: 90, textAlignVertical: "top" },

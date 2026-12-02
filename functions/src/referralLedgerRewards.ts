@@ -20,20 +20,29 @@ export async function queueReferralReview(db: FirebaseFirestore.Firestore, id: s
 
 /** Allocate only app lines on combined invoices. Unclear discounts or adjustments
  * go to owner review rather than receiving an estimated referral reward. */
-export function qualifyingInvoiceCents(invoice: Stripe.Invoice, lines: Stripe.InvoiceLineItem[], prices: string[]): number {
+export function qualifyingInvoiceCents(invoice: Stripe.Invoice, lines: Stripe.InvoiceLineItem[], prices: string[],
+  productKinds: Record<string, string> = {}): number {
   if (invoice.status !== "paid" || invoice.amount_paid <= 0 || !subscriptionId(invoice)) return 0;
   if (invoice.currency !== "usd" || invoice.total_excluding_tax == null) throw new Error("Missing USD/pretax evidence.");
   const combined = invoice.parent?.subscription_details?.metadata?.serviceKind === "app_with_managed";
+  const serviceV2 = invoice.parent?.subscription_details?.metadata?.serviceKind === "service_plan_v2";
   let eligible = 0;
   let lineTotal = 0;
   for (const line of lines) {
     if (!line.amount) continue;
     const price = stringId(line.pricing?.price_details?.price);
-    if (!price || (combined && line.currency !== "usd") || !Number.isSafeInteger(line.amount) || line.amount < 0)
+    if (!price || ((combined || serviceV2) && line.currency !== "usd") || !Number.isSafeInteger(line.amount) || line.amount < 0)
       throw new Error("Mixed/unapproved subscription invoice.");
-    if (!combined && (!prices.includes(price) || !line.parent?.subscription_item_details))
+    if (!combined && !serviceV2 && (!prices.includes(price) || !line.parent?.subscription_item_details))
       throw new Error("Mixed/unapproved subscription invoice.");
-    if (prices.includes(price)) {
+    if (serviceV2) {
+      const kind = productKinds[line.pricing?.price_details?.product ?? ""];
+      if (kind === "service_plan_v2" && line.parent?.subscription_item_details)
+        eligible += line.amount;
+      else if (!(["service_plan_v2_setup", "dq_file_v2"].includes(kind) &&
+          !line.parent?.subscription_item_details))
+        throw new Error("Unapproved service-plan invoice item.");
+    } else if (prices.includes(price)) {
       if (!line.parent?.subscription_item_details) throw new Error("Unverified app invoice item.");
       eligible += line.amount;
     }
@@ -41,7 +50,7 @@ export function qualifyingInvoiceCents(invoice: Stripe.Invoice, lines: Stripe.In
   }
   const tax = Math.max(0, invoice.total - invoice.total_excluding_tax);
   const cashPretax = Math.max(0, Math.min(invoice.total_excluding_tax, invoice.amount_paid - tax));
-  if (!combined) return cashPretax;
+  if (!combined && !serviceV2) return cashPretax;
   if (lineTotal !== invoice.total_excluding_tax || lineTotal <= 0 || eligible > lineTotal)
     throw new Error("Combined invoice has discounts or adjustments requiring referral review.");
   return Number(BigInt(eligible) * BigInt(cashPretax) / BigInt(lineTotal));
@@ -163,6 +172,9 @@ export async function recordReferralRewardForPaidInvoice(db: FirebaseFirestore.F
     const paidMillis = (invoice.status_transitions.paid_at ?? 0) * 1000;
     if (!paidMillis) throw new Error("Missing paid timestamp.");
     const terms = previous ?? referral!;
+    const serviceV2 = invoice.parent?.subscription_details?.metadata?.serviceKind === "service_plan_v2";
+    // Older referral agreements covered the former app subscription only.
+    if (!previous && serviceV2 && terms.termsVersion !== REFERRAL_TERMS_VERSION) return;
     const rate = terms.commissionRateBps;
     if (referrerCarrierId === referredCarrierId || !Number.isInteger(rate) || rate <= 0 || rate > 10000) throw new Error("Invalid attribution/rate.");
     const lines: Stripe.InvoiceLineItem[] = [];
@@ -171,7 +183,15 @@ export async function recordReferralRewardForPaidInvoice(db: FirebaseFirestore.F
     let e: Evidence;
     try {
       const allowed = [...prices, ...(Array.isArray(config.allowedHistoricalPriceIds) ? config.allowedHistoricalPriceIds : [])];
-      gross = qualifyingInvoiceCents(invoice, lines, allowed);
+      const productKinds: Record<string, string> = {};
+      if (serviceV2) {
+        for (const productId of new Set(lines.map(line => line.pricing?.price_details?.product).filter(
+          (value): value is string => typeof value === "string"))) {
+          const product = await stripe.products.retrieve(productId);
+          productKinds[productId] = product.deleted ? "deleted" : product.metadata?.serviceKind || "unknown";
+        }
+      }
+      gross = qualifyingInvoiceCents(invoice, lines, allowed, productKinds);
       e = await paymentEvidence(stripe, invoice);
       const tax = Math.max(0, invoice.total - (invoice.total_excluding_tax ?? 0));
       gross = Math.max(0, Math.min(gross, e.cashCents - tax));
@@ -196,7 +216,13 @@ export async function recordReferralRewardForPaidInvoice(db: FirebaseFirestore.F
     }
     let eligibilityReview = previous?.eligibilityReview === true;
     if (!previous || eligibilityReview) {
-      const states = await Promise.all([eligibilityAt(db, referrerCarrierId, paidMillis), eligibilityAt(db, referredCarrierId, paidMillis)]);
+      const states = await Promise.all([
+        eligibilityAt(db, referrerCarrierId, paidMillis,
+          (terms.referralTermsVersion ?? terms.termsVersion) === REFERRAL_TERMS_VERSION),
+        eligibilityAt(db, referredCarrierId, paidMillis, false,
+          serviceV2 && invoice.billing_reason === "subscription_create" &&
+          invoice.parent?.subscription_details?.metadata?.carrierId === referredCarrierId),
+      ]);
       if (states.includes("ineligible")) {
         net = 0;
         reviewReason = "Subscription/account participation was ineligible at payment time";

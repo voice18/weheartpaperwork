@@ -174,6 +174,8 @@ export default function ServicePlanPage() {
           : "To change between Assisted Tracking and Managed Support, first end your current paid plan in Settings. It stays active through your paid period. Then return here to choose the other plan; your one-time account setup will not be charged again."}</Text>
         <Pressable style={styles.button} onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.buttonText}>Go to my dashboard</Text></Pressable>
         <Pressable style={styles.secondary} onPress={() => router.push("/(app)/settings")}><Text style={styles.link}>View plan and billing in Settings</Text></Pressable>
+        {Platform.OS === "web" && <Pressable style={styles.secondary}
+          onPress={() => router.push("/(app)/dq-file-setup" as any)}><Text style={styles.link}>Order a DQ file for an existing driver · $99 once</Text></Pressable>}
       </> : params.checkout === "success" ? <>
         <Text style={styles.body}>{checkoutCheckComplete
           ? "We have not received payment confirmation yet. Do not start another checkout. Refresh your status, or contact aaron@weheartpaperwork.com if it remains unconfirmed. Your free dashboard is still available."
@@ -190,7 +192,7 @@ export default function ServicePlanPage() {
         <Pressable style={styles.secondary} onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.link}>Go to my free dashboard</Text></Pressable>
       </> : params.setup === "offer" ? <>
         <Text style={styles.heading}>Your app stays free</Text>
-        <Text style={styles.body}>For $99 once, we will contact you to collect and verify your starting company, driver, truck, and trailer information and help enter the agreed records. You will maintain the dates and records after setup. There is no monthly app or support charge.</Text>
+        <Text style={styles.body}>For $99 once, we will contact you to collect and verify your starting company, driver, truck, and trailer information and help enter the agreed records. You will maintain the dates and records after setup. There is no monthly app or support charge. Outside records, exams, and filing fees are separate; we will explain any cost before you order it.</Text>
         {state?.setupPaid ? <Text style={styles.notice}>Your one-time setup is already paid or waived. We will not charge you again.</Text>
           : <>
             <Text style={styles.price}>$99 once · $0/month</Text>
@@ -205,6 +207,7 @@ export default function ServicePlanPage() {
         {params.checkout === "cancel" && <Text style={styles.notice}>Checkout was canceled. No payment was taken. Your free app is unchanged. You can try again or change this quote.</Text>}
         <Text style={styles.heading}>Your written quote · {quote.plan === "assisted" ? "Assisted Tracking" : "Managed Support"}</Text>
         <Text style={styles.body}>{quote.scope}</Text>
+        <Text style={styles.notice}>This price covers our service, not outside records or filing fees. MVRs, medical exams or verification, and other third-party services may cost extra. We will explain any outside cost before you order it. DQ-file preparation is included only if separately listed below.</Text>
         <Text style={styles.body}>Quoted active drivers: {quote.activeDrivers} · Tier: {quote.price.band}</Text>
         {quote.price.customRate && <Text style={styles.notice}>This is a custom monthly rate approved for your account. Roster changes need a new review; the custom rate will not change automatically.</Text>}
         <Text style={styles.body}>New drivers listed: {quote.intake.drivers.join(", ") || "none"}. Trucks: {quote.intake.trucks.join(", ") || "none"}. Trailers: {quote.intake.trailers.join(", ") || "none"}.</Text>
@@ -228,7 +231,7 @@ export default function ServicePlanPage() {
           <Pressable style={styles.option} onPress={() => setPlan("managed")}><Text style={styles.heading}>{plan === "managed" ? "✓ " : ""}Managed Support</Text><Text style={styles.body}>From {money(SERVICE_RATES_CENTS.managed["0-1"])}/month. We also maintain verified tracking dates from information you provide.</Text></Pressable>
         </View>
         {Platform.OS === "web" && <>
-          <Text style={styles.body}>Both plans include a one-time $99 account setup, charged only once per company. A written quote shows your exact tier before checkout.</Text>
+          <Text style={styles.body}>Both plans include a one-time $99 account setup, charged only once per company. Outside records and filing fees may cost extra; we will explain them before you order. A written quote shows your exact tier before checkout.</Text>
           <Text style={styles.body}>Already on your dashboard: {state?.existingDriverCount || 0} active drivers. Each additional driver you list below is included in your quote. We will confirm their records with you during setup; listing them here does not add a record or charge you.</Text>
           <Text style={styles.label}>Additional drivers to set up · one name per line</Text><TextInput style={styles.input} value={driverNames} onChangeText={setDriverNames} multiline placeholder="Driver full names" />
           <Text style={styles.label}>Trucks to set up · one unit number per line</Text><TextInput style={styles.input} value={truckUnits} onChangeText={setTruckUnits} multiline placeholder="Truck unit numbers" />

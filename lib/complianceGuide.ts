@@ -220,33 +220,33 @@ export const complianceGuideEntries: ComplianceGuideEntry[] = [
     id: "ifta",
     category: "company",
 
-    title: "IFTA License and Decals",
+    title: "IFTA License Renewal",
     shortTitle: "IFTA",
     iconText: "IFTA",
 
     summary:
-      "Track the annual IFTA license and decal renewal separately from quarterly fuel-tax returns.",
+      "Track the annual IFTA renewal separately from quarterly fuel-tax returns.",
 
     whatItIs:
       "IFTA provides qualified interstate motor carriers with credentials issued through their base jurisdiction and a system for reporting fuel-use taxes among participating jurisdictions.",
 
     whatYouEnter:
-      "The annual company tracker uses December 31 as the end-of-year license and decal cycle. Your base jurisdiction remains the source of truth for the actual renewal process.",
+      "File the renewal with your base jurisdiction by December 31, or confirm your jurisdiction renewed it automatically. Check for an earlier local cutoff. You do not need to enter a date.",
 
     howItWorks:
       "The tracker is fixed to the annual calendar cycle. It does not create a new annual anniversary from the date you happen to renew.",
 
     markComplete:
-      "Marking the annual IFTA license and decal renewal complete records the completion and advances the tracker to December 31 of the next year.",
+      "Mark complete after confirming the renewal was filed or automatically renewed. This advances the tracker to December 31 of the next year; it does not confirm that new decals are displayed.",
 
     notifications:
       "We Heart Paperwork can send reminders 15 days before, 5 days before, and on the tracked annual renewal deadline.",
 
     history:
-      "Annual license and decal renewals can be retained in Compliance History and the newest completion can be reversed safely.",
+      "Annual renewal completions can be retained in Compliance History and the newest completion can be reversed safely.",
 
     helpfulToKnow:
-      "This tracker is for the annual IFTA license and decals. Use the separate IFTA Quarterly tracker for fuel-tax return deadlines.",
+      "January and February are a grace period to display new credentials after timely renewal, not extra time to renew. Use the separate IFTA Quarterly tracker for fuel-tax returns.",
 
     sources: [
       {
