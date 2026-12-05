@@ -110,6 +110,7 @@ const isAccountRoute =
       const entryRoutes = new Set(["/", "/login", "/company", "/notifications"]);
       if (!entryRoutes.has(window.location.pathname)) return;
     }
+    if (Platform.OS !== "web" && !pending && pathname === "/dashboard") return;
 
     if (pending) {
       pendingNotification.current = null;
@@ -126,7 +127,7 @@ const isAccountRoute =
     }
 
     router.replace("/(app)/dashboard");
-  }, [navigationReady, router]);
+  }, [navigationReady, pathname, router]);
 
   useEffect(() => {
     componentMounted.current = true;
@@ -239,9 +240,15 @@ const carrierRef = doc(
             return;
           }
 
-          // A saved browser snapshot can contain an old canceled app plan.
-          // Wait for the server before choosing a billing route.
-          if (snapshot.metadata.fromCache) return;
+          // A returning mobile customer can open their own saved dashboard
+          // while Firestore reconnects. Never decide that setup or access is
+          // missing from a cached snapshot; the server will correct access.
+          if (snapshot.metadata.fromCache && !(Platform.OS !== "web" && snapshot.exists() &&
+              snapshot.data()?.onboardingComplete === true &&
+              !!snapshot.data()?.companyName?.trim?.() &&
+              snapshot.data()?.businessUseConfirmed === true &&
+              snapshot.data()?.businessUseTermsVersion === "2026-09-08" &&
+              hasBillingAccess((snapshot.data()?.billing as CarrierBilling) ?? null))) return;
 
           if (!snapshot.exists()) {
             if (snapshot.metadata.fromCache) {
@@ -292,8 +299,12 @@ const carrierRef = doc(
             return;
           }
 
-          carrierUnsubscribe?.();
-          carrierUnsubscribe = null;
+          // Keep listening after a cached snapshot so a changed subscription
+          // or removed account is enforced as soon as the server responds.
+          if (!snapshot.metadata.fromCache) {
+            carrierUnsubscribe?.();
+            carrierUnsubscribe = null;
+          }
 
           try {
             const billing =

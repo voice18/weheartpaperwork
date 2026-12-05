@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -13,6 +14,7 @@ import {
 } from "expo-router";
 import {
   doc,
+  getDocFromServer,
   onSnapshot,
 } from "firebase/firestore";
 
@@ -27,6 +29,17 @@ import {
 } from "../../lib/billing";
 import { rememberOwnerReturn } from "../../lib/ownerReturn";
 
+async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Connection timed out")), milliseconds);
+    })]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export default function AppLayout() {
   const pathname = usePathname();
 
@@ -37,6 +50,46 @@ export default function AppLayout() {
 
   const [billing, setBilling] =
     useState<CarrierBilling | null>(null);
+  const [slowConnection, setSlowConnection] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [connectionError, setConnectionError] = useState("");
+
+  useEffect(() => {
+    if (billingLoaded) {
+      setSlowConnection(false);
+      setConnectionError("");
+      return;
+    }
+    const timer = setTimeout(() => setSlowConnection(true), 12000);
+    return () => clearTimeout(timer);
+  }, [billingLoaded]);
+
+  async function retryAccountCheck() {
+    if (retrying) return;
+    setRetrying(true);
+    setConnectionError("");
+    try {
+      await within(auth.authStateReady(), 12000);
+      const user = auth.currentUser;
+      if (!user) {
+        setIsAuthenticated(false);
+        setBillingLoaded(true);
+        return;
+      }
+      const snapshot = await within(getDocFromServer(doc(db, "carriers", user.uid)), 12000);
+      if (!snapshot.exists()) {
+        setConnectionError("We couldn't find this account. Try signing in again.");
+        return;
+      }
+      setIsAuthenticated(true);
+      setBilling((snapshot.data()?.billing as CarrierBilling) ?? null);
+      setBillingLoaded(true);
+    } catch {
+      setConnectionError("We couldn't reach your account. Check your connection and try again.");
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   useEffect(() => {
   let unsubscribeCarrier:
@@ -76,7 +129,10 @@ export default function AppLayout() {
       unsubscribeCarrier = onSnapshot(
         carrierRef,
         (snapshot) => {
-          if (snapshot.metadata.fromCache) return;
+          // A returning customer may use a previously verified account while
+          // the fresh server check is in flight. Server changes still win.
+          if (snapshot.metadata.fromCache && !(Platform.OS !== "web" && snapshot.exists() &&
+              hasBillingAccess((snapshot.data()?.billing as CarrierBilling) ?? null))) return;
           if (!snapshot.exists()) {
             setBilling(null);
             setBillingLoaded(false);
@@ -176,6 +232,13 @@ if (hasAccess && isSubscriptionPage) {
   return (
     <View style={styles.loadingScreen}>
       <ActivityIndicator size="large" />
+      {slowConnection && <>
+        <Text style={styles.loadingText}>Still connecting to your account.</Text>
+        <Pressable style={styles.retryButton} onPress={() => { void retryAccountCheck(); }} disabled={retrying}>
+          <Text style={styles.retryText}>{retrying ? "Trying…" : "Try again"}</Text>
+        </Pressable>
+        {!!connectionError && <Text style={styles.loadingText}>{connectionError}</Text>}
+      </>}
     </View>
   );
 }
@@ -202,5 +265,16 @@ const styles = StyleSheet.create({
     marginTop: 14,
     fontSize: 15,
     color: "#68707C",
+  },
+  retryButton: {
+    marginTop: 16,
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: "#27500A",
+  },
+  retryText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
   },
 });
