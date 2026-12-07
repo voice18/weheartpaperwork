@@ -33,6 +33,7 @@ const statusLabels: Record<string, string> = {
 };
 
 function SetupAnswers({ carrierId, status }: { carrierId: string; status: string }) {
+  const shownStatus = status || "not_started";
   const [open, setOpen] = useState(false);
   const [answers, setAnswers] = useState<Record<string, any> | null>(null);
   const [error, setError] = useState("");
@@ -66,8 +67,8 @@ function SetupAnswers({ carrierId, status }: { carrierId: string; status: string
     ["Other notes", answers.notes || "None"],
   ] : [];
   return <View style={{ gap: 8 }}>
-    <Text style={styles.body}>Setup questions: {status.replace(/_/g, " ")}</Text>
-    {status !== "not_started" && <Pressable style={styles.secondary} onPress={() => void view()}>
+    <Text style={styles.body}>Setup questions: {shownStatus.replace(/_/g, " ")}</Text>
+    {shownStatus !== "not_started" && <Pressable style={styles.secondary} onPress={() => void view()}>
       <Text style={styles.link}>{loading ? "Loading…" : open ? "Hide customer answers" : "Read customer setup answers"}</Text>
     </Pressable>}
     {!!error && <Text style={styles.error}>{error}</Text>}
