@@ -99,6 +99,7 @@ export default function ServiceOnboarding() {
   const [editing, setEditing] = useState(false);
   const [working, setWorking] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   useEffect(() => {
@@ -118,10 +119,11 @@ export default function ServiceOnboarding() {
           alertChannel: row.mode === "assisted" && row.textPermission ? "text" : "",
         });
       })
-      .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "Could not open setup questions."); })
+      .catch(cause => { if (active) setError(cause instanceof Error && cause.message !== "internal"
+        ? cause.message : "We could not load your setup questions. Your payment is still recorded."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [loadAttempt]);
   const change = <K extends keyof Answers>(key: K, value: Answers[K]) =>
     setAnswers(current => ({ ...current, [key]: value }));
   const driverField = (index: number, key: keyof Driver, value: string) =>
@@ -149,6 +151,9 @@ export default function ServiceOnboarding() {
   if (!purchase) return <View style={styles.page}><View style={styles.panel}>
     <Text style={styles.title}>Setup questions are not ready</Text>
     <Text style={styles.body}>{error || "Payment confirmation may still be processing. Return to your plan and refresh its status."}</Text>
+    <Pressable onPress={() => { setError(""); setLoading(true); setLoadAttempt(current => current + 1); }}>
+      <Text style={styles.link}>Try loading questions again</Text>
+    </Pressable>
     <Pressable onPress={() => router.replace("/(app)/service-plan" as any)}><Text style={styles.link}>‹ View my plan</Text></Pressable>
   </View></View>;
   const modeLabel = purchase.mode === "setup" ? "One-time Setup Help"
