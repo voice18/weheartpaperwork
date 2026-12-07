@@ -1113,9 +1113,7 @@ export default function OwnerManaged() {
             return <View key={trailer.id} style={styles.item}>
               <Text style={styles.small}>Trailer {trailer.unitNumber} · {trailer.registrationPermanent
                 ? "Permanent" : `Renews${trailer.registrationExpiration ? ` · ${fmtDate(trailer.registrationExpiration)}` : " · date missing"}`}</Text>
-              {detail.coverage.serviceLevel === "assisted" && !detail.setupOnly
-                ? <Text style={styles.help}>Assisted Tracking: the customer selects this in their Fleet view.</Text>
-                : <>
+              <>
                   <TextInput style={styles.input} value={itemNotes[key] || ""}
                     onChangeText={value => setItemNotes(previous => ({ ...previous, [key]: value }))}
                     placeholder="Registration document or verification source" multiline />
@@ -1123,7 +1121,7 @@ export default function OwnerManaged() {
                     subtle disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
                     onPress={() => void setTrailerPermanent(trailer, !trailer.registrationPermanent)} />
                   {!!itemFeedback[key] && <Text style={styles.help} accessibilityRole="alert">{itemFeedback[key]}</Text>}
-                </>}
+              </>
             </View>;
           })}
         </View>}
@@ -1172,7 +1170,7 @@ export default function OwnerManaged() {
         <Button label="Open next listed company ›" subtle onPress={() => void open(queueAccounts[0].carrierId)} disabled={working} />
       </View>}
       {!detail.setupOnly && <Text style={styles.help}>{detail.coverage.serviceLevel === "assisted"
-        ? "Review every deadline here, send instructions outside this app, and log your contact. These buttons do not send email. The customer maintains dates and completion records in their dashboard."
+        ? "Review deadlines here, send instructions outside this app, and log your contact. These buttons do not send email. The customer normally maintains records; you may save verified corrections here with a source note. Changes update their dashboard."
         : "Open a public guide, send your message outside this app, then log what you did here. These buttons do not send email. Verified date and Company completion changes here update the customer's dashboard. Customers confirm other completed reviews and inspections in their app."}</Text>}
       {!!(detail.selfManagedUnitCounts?.drivers || detail.selfManagedUnitCounts?.vehicles) &&
         <Text style={styles.help}>Outside managed coverage: {detail.selfManagedUnitCounts?.drivers || 0} self-managed drivers and {detail.selfManagedUnitCounts?.vehicles || 0} self-managed trucks/trailers. If the customer wants an area they did not select, prepare a separate scope and billing change before managing its units.</Text>}
@@ -1210,7 +1208,7 @@ export default function OwnerManaged() {
           {!row.kind && <TextInput style={styles.input} value={itemNotes["custom:" + row.id] || ""}
             onChangeText={value => setItemNotes(previous => ({ ...previous, ["custom:" + row.id]: value }))}
             placeholder="Where did you verify the filing due date?" multiline />}
-          {detail.coverage.serviceLevel !== "assisted" && !row.kind && !row.reason.startsWith("Recurring") && <Button label="Accept verified due date" subtle
+          {!row.kind && !row.reason.startsWith("Recurring") && <Button label="Accept verified due date" subtle
             onPress={() => void acceptCustom(row.id)} disabled={!!busyItem} />}
         </View>)}
       </>}
@@ -1262,7 +1260,7 @@ export default function OwnerManaged() {
             </Text>}
             <Text style={styles.small}>{item.form2290Truck && item.status === "completed" ? "Schedule 1 recorded for this truck and tax year" : item.status === "not_applicable" ? "Not applicable · excluded from urgent counts" : item.status === "completed" ? item.key.endsWith(":dq") ? "All eight DQ checks confirmed" : "Completed · view completion history below" : item.dueDate ? "Due " + fmtDate(item.dueDate) + " · " + (item.days! < 0 ? Math.abs(item.days!) + " days overdue" : item.days + " days left") : item.issue || "Date not set"}
               {" · "}{item.status.replaceAll("_", " ")}</Text>
-            <Button label={expandedItems[item.key] ? "Hide actions" : detail.setupOnly ? "Review or enter starting record ›" : detail.coverage.serviceLevel === "assisted" ? "View or log work ›" : "Update or log work ›"} subtle
+            <Button label={expandedItems[item.key] ? "Hide actions" : detail.setupOnly ? "Review or enter starting record ›" : "Update or log work ›"} subtle
               onPress={() => {
                 focusDetail.current = false;
                 setExpandedItems(previous => ({ ...previous, [item.key]: !previous[item.key] }));
@@ -1270,10 +1268,8 @@ export default function OwnerManaged() {
             {expandedItems[item.key] && <>
             {!!item.note && <Text style={styles.small}>Last note: {item.note}</Text>}
             {item.key === "company:boc3" && <Text style={styles.help}>BOC-3 has no annual renewal. Confirm the filing from the customer's record, then mark it complete here. This updates their Company view.</Text>}
-            {item.key.endsWith(":dq") && <Text style={styles.help}>{detail.coverage.serviceLevel === "assisted"
-              ? "Assisted Tracking: the customer maintains these DQ statuses in their Driver view. Send guidance and log your follow-up here."
-              : "Verify each document or qualification before updating its check. These are the same eight checks shown in the customer's Driver view. Choose the exact SPE or LCV status; each change saves once with your verification note. Do not mark an item on file until the carrier confirms it. One-time setup records existing file status; preparing missing DQ documents is a separate service."}</Text>}
-            {detail.coverage.serviceLevel !== "assisted" && (detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <>
+            {item.key.endsWith(":dq") && <Text style={styles.help}>Verify each document or qualification before updating its check. These are the same eight checks shown in the customer's Driver view. Choose the exact SPE or LCV status; each change saves once with your verification note. Do not mark an item on file until the carrier confirms it. One-time setup records existing file status; preparing missing DQ documents is a separate service.</Text>}
+            {(detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <>
               <Text style={styles.label}>{dateInputLabel(item)}</Text>
               <TextInput style={styles.input} value={itemDates[item.key] || ""}
                 onChangeText={value => { setItemDates(previous => ({ ...previous, [item.key]: formatDateInput(value) }));
@@ -1282,7 +1278,7 @@ export default function OwnerManaged() {
               <Text style={styles.small}>Current app date: {item.sourceInputDate ? isoToInput(item.sourceInputDate) : "not set"}. A source note is required to save a new date.</Text>
             </>}
             {item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <Text style={styles.label}>Where did you verify this date? (required to save)</Text>}
-            {detail.coverage.serviceLevel !== "assisted" && item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" && <>
+            {item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" && <>
               <Text style={styles.label}>Completion date (MM-DD-YYYY)</Text>
               <TextInput style={styles.input} value={completionDates[item.key] ?? isoToInput(currentDate)}
                 onChangeText={value => setCompletionDates(previous => ({ ...previous, [item.key]: formatDateInput(value) }))}
@@ -1296,7 +1292,6 @@ export default function OwnerManaged() {
               placeholder={item.key.endsWith(":dq") || OWNER_COMPLETION_IDS.includes(item.key.slice(8)) ? "Document or source confirming this update" : editableDate(item) ? "Source of verified date, such as the carrier's document" : "Note what you sent or what needs follow-up"} multiline />
             {item.form2290Truck && <Form2290Editor truck={item.form2290Truck} period={item.form2290Period}
               disabled={!!busyItem}
-              readOnly={detail.coverage.serviceLevel === "assisted" && !detail.setupOnly}
               onSave={async (review, period) => {
                 const note = (itemNotes[item.key] || "").trim();
                 if (note.length < 8) throw new Error("Enter a source note of at least 8 characters above, then save.");
@@ -1312,7 +1307,7 @@ export default function OwnerManaged() {
               <Text style={styles.small}>{item.annual2290.reviewedPeriods?.[item.annual2290Period || ""]
                 ? `Reviewed ${fmtDate(item.annual2290.reviewedPeriods[item.annual2290Period || ""].reviewedOn)}`
                 : "No annual review recorded yet."}</Text>
-              {detail.coverage.serviceLevel !== "assisted" && <Button
+              {<Button
                 label={item.annual2290.reviewedPeriods?.[item.annual2290Period || ""] ? "Reopen annual review" : "Record annual review done"}
                 subtle disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
                 onPress={() => void (async () => {
@@ -1327,7 +1322,7 @@ export default function OwnerManaged() {
                   } catch (error: any) { setItemFeedback(previous => ({ ...previous, [item.key]: error?.message || "Could not save annual review." })); }
                 })()} />}
             </>}
-            {detail.coverage.serviceLevel !== "assisted" && item.key.endsWith(":dq") && DQ_CHECKS.map(check => {
+            {item.key.endsWith(":dq") && DQ_CHECKS.map(check => {
               const current = item.dqChecks?.[check.field] ?? (check.status ? "missing" : false);
               const label = current === "on_file" || current === true ? "On file"
                 : current === "not_applicable" ? "Not applicable" : "Missing";
@@ -1344,15 +1339,15 @@ export default function OwnerManaged() {
               </View>;
             })}
             <View style={styles.row}>
-              {detail.coverage.serviceLevel !== "assisted" && (detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) &&
+              {(detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) &&
                 <Button label="Save verified date" disabled={!!busyItem}
                   onPress={() => void saveDeadline(item)} />}
               {guideUrl(item.key) && <Button label="Open public guide" subtle
                 onPress={() => { const url = guideUrl(item.key); if (url) void Linking.openURL(url); }} />}
-              {detail.coverage.serviceLevel !== "assisted" && item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" &&
+              {item.key.startsWith("company:") && OWNER_COMPLETION_IDS.includes(item.key.slice(8)) && item.status !== "completed" && item.status !== "not_applicable" &&
                 <Button label="Mark complete" disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
                   onPress={() => void completeCompany(item)} />}
-              {detail.coverage.serviceLevel !== "assisted" && item.key.startsWith("company:") && item.key !== "company:form2290Annual" && !item.key.startsWith("custom:") &&
+              {item.key.startsWith("company:") && item.key !== "company:form2290Annual" && !item.key.startsWith("custom:") &&
                 <Button label={item.status === "not_applicable" ? "Start tracking again" : "This requirement does not apply"} subtle
                   disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
                   onPress={() => void setCompanyApplicable(item, item.status === "not_applicable")} />}
@@ -1391,7 +1386,7 @@ export default function OwnerManaged() {
                   return <View key={record.id}>
                     <View style={styles.row}>
                       <Text style={styles.small}>{fmtDate(record.completionDate)} · {fmtDate(record.previousDueDate)} → {fmtDate(record.nextDueDate)}</Text>
-                      {!detail.setupOnly && detail.coverage.serviceLevel !== "assisted" && <Button label="Delete" subtle disabled={!!busyItem} onPress={() => setPendingHistoryDelete(deleteKey)} />}
+                      {!detail.setupOnly && <Button label="Delete" subtle disabled={!!busyItem} onPress={() => setPendingHistoryDelete(deleteKey)} />}
                     </View>
                     {pendingHistoryDelete === deleteKey && <>
                       <Text style={styles.help}>{index === 0

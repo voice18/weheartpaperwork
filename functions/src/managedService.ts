@@ -43,10 +43,6 @@ function identifier(value: unknown): string {
 function object(value: unknown): Data {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Data : {};
 }
-function requireRecordEditAllowed(coverage: Data): void {
-  if (coverage.servicePlanVersion === 2 && coverage.serviceLevel === "assisted")
-    throw new HttpsError("permission-denied", "Assisted customers maintain their own dates, completion records, and applicability. You can log instructions and follow-up.");
-}
 async function freeSetupAwaitingWork(carrierId: string): Promise<boolean> {
   const db = admin.firestore();
   const [setup, carrier, coverage] = await Promise.all([
@@ -61,7 +57,6 @@ async function assertOwnerArea(tx: FirebaseFirestore.Transaction, carrierId: str
   if (!setupOnly) {
     if (coverage.status !== "active" || object(coverage.areas)[area] !== true)
       throw new HttpsError("failed-precondition", "This area is not actively managed.");
-    requireRecordEditAllowed(coverage);
     return;
   }
   const db = admin.firestore();
@@ -671,7 +666,6 @@ export const deleteManagedComplianceHistoryRecord = onCall({ region: "us-central
     const area = kind === "driver" ? "drivers" : kind === "fleet" ? "fleet" : "company";
     if (coverage.data()?.status !== "active" || object(coverage.data()?.areas)[area] !== true)
       throw new HttpsError("failed-precondition", "This area is not actively managed.");
-    requireRecordEditAllowed(coverage.data() ?? {});
     const units = object(coverage.data()?.managedUnitIds);
     if (kind === "driver" && Array.isArray(units.driverIds) && !units.driverIds.includes(itemKey.split(":")[1]))
       throw new HttpsError("permission-denied", "This driver is outside managed coverage.");
@@ -1195,7 +1189,6 @@ export const acceptManagedCustomRequirement = onCall({ region: "us-central1" }, 
     const [coverage, custom] = await Promise.all([tx.get(coverageRef), tx.get(customRef)]);
     if (coverage.data()?.status !== "active" || object(coverage.data()?.areas).company !== true || !custom.exists)
       throw new HttpsError("failed-precondition", "Active managed Company coverage and an active custom item are required.");
-    requireRecordEditAllowed(coverage.data() ?? {});
     const value = custom.data() ?? {};
     if (value.active === false || value.completed === true || !date(value.dueDate) || value.scheduleType !== "fixed")
       throw new HttpsError("failed-precondition", "Use a verified active filing due date, not a period-end preset.");
