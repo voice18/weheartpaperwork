@@ -168,10 +168,12 @@ export default function ServicePlanPage() {
             <Text style={styles.body}>Your setup includes {quote?.activeDrivers ?? 0} quoted {quote?.activeDrivers === 1 ? "driver" : "drivers"}, {quote?.intake?.trucks?.length ?? 0} new {quote?.intake?.trucks?.length === 1 ? "truck" : "trucks"}, and {quote?.intake?.trailers?.length ?? 0} new {quote?.intake?.trailers?.length === 1 ? "trailer" : "trailers"}. We will verify these against your dashboard before adding records.</Text>
             <Text style={styles.body}>{state?.setupRefunded ? "Your first payment was fully refunded. The one-time setup fee is no longer marked paid." : "Your one-time account setup is covered."} Your next plan payment is {money(billing?.monthlyAmountCents || 0)}/month; there is no separate app charge.</Text>
           </>}
-        {billing?.cancelAtPeriodEnd && <Text style={styles.notice}>Paid help is ending at the close of your paid period. Your free app and records continue.</Text>}
-        {billing?.firstPaymentRefunded && <Text style={styles.notice}>Your first payment was refunded. This paid plan remains active and may renew until you end it in Settings.</Text>}
+        {billing?.cancelAtPeriodEnd && <Text style={styles.notice}>Paid help is scheduled to end on the date shown in Settings. Your free app and records continue.</Text>}
+        {billing?.firstPaymentRefunded && <Text style={styles.notice}>{billing.cancelAtPeriodEnd
+          ? "Your first payment was refunded. This plan remains active until its scheduled end date and will not renew."
+          : "Your first payment was refunded. This plan remains active and may renew until you end it in Settings."}</Text>}
         <Text style={styles.body}>{billing?.cancelAtPeriodEnd
-          ? `After this paid period ends, return here to choose Assisted Tracking or Managed Support.${state?.setupRefunded ? " A new one-time setup fee may apply because the first payment was refunded." : " Your one-time account setup will not be charged again."}`
+          ? `After this plan ends, return here to choose Assisted Tracking or Managed Support.${state?.setupRefunded ? " A new one-time setup fee may apply because the first payment was refunded." : " Your one-time account setup will not be charged again."}`
           : `To change between Assisted Tracking and Managed Support, first end your current paid plan in Settings. It stays active through your paid period. Then return here to choose the other plan.${state?.setupRefunded ? " A new one-time setup fee may apply because the first payment was refunded." : " Your one-time account setup will not be charged again."}`}</Text>
         <Pressable style={styles.button} onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.buttonText}>Go to my dashboard</Text></Pressable>
         <Pressable style={styles.secondary} onPress={() => router.push("/(app)/settings")}><Text style={styles.link}>View plan and billing in Settings</Text></Pressable>

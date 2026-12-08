@@ -1497,7 +1497,9 @@ const trialEndLabel = (() => {
               The app remains free. This is the only recurring charge for your paid help. Ending paid help keeps your free dashboard and records.
             </Text>
             {managedBilling.firstPaymentRefunded && <Text style={{ padding: 16, color: "#8a3b00", fontSize: 13, lineHeight: 19 }}>
-              Your first payment was fully refunded. Paid help remains active and may renew until you end it. The one-time setup fee is no longer marked paid.
+              {managedBilling.cancelAtPeriodEnd
+                ? "Your first payment was fully refunded. Paid help remains active until the end date shown below and is scheduled not to renew. The one-time setup fee is no longer marked paid."
+                : "Your first payment was fully refunded. Paid help remains active and may renew until you end it. The one-time setup fee is no longer marked paid."}
             </Text>}
             {managedBilling.cancelAtPeriodEnd
               ? <SettingsRow label="Paid help ends"
