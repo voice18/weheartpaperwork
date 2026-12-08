@@ -61,6 +61,7 @@ export default function SettingsScreen() {
   const [managedBilling, setManagedBilling] = useState<{
     status?: string; stripeSubscriptionId?: string; monthlyAmountCents?: number; cancelAtPeriodEnd?: boolean; cancelAt?: { toDate?: () => Date };
     servicePlanVersion?: number; plan?: "assisted" | "managed"; setupStatus?: string;
+    firstPaymentRefunded?: boolean;
   } | null>(null);
   const [managedQuotedMonthly, setManagedQuotedMonthly] = useState<number | null>(null);
   const [managedRequestStatus, setManagedRequestStatus] = useState<string | null>(null);
@@ -1495,6 +1496,9 @@ const trialEndLabel = (() => {
             <Text style={{ padding: 16, color: "#555", fontSize: 13, lineHeight: 19 }}>
               The app remains free. This is the only recurring charge for your paid help. Ending paid help keeps your free dashboard and records.
             </Text>
+            {managedBilling.firstPaymentRefunded && <Text style={{ padding: 16, color: "#8a3b00", fontSize: 13, lineHeight: 19 }}>
+              Your first payment was fully refunded. Paid help remains active and may renew until you end it. The one-time setup fee is no longer marked paid.
+            </Text>}
             {managedBilling.cancelAtPeriodEnd
               ? <SettingsRow label="Paid help ends"
                   value={managedBilling.cancelAt?.toDate?.()?.toLocaleDateString() || "At the end of your paid period"} />

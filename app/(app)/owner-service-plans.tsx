@@ -11,6 +11,7 @@ type Account = { carrierId: string; quoteId: string; companyName: string; status
   intake: { drivers: string[]; trucks: string[]; trailers: string[] }; intakeConfirmed: boolean; dqFiles: number;
   billingStatus: string | null; billingMonthlyCents: number | null;
   currentDriverCount: number | null; tierReviewRequired: boolean; cancelAtPeriodEnd: boolean;
+  firstPaymentRefunded: boolean;
   unitScopeNeedsReview: boolean;
   preferredEmail: string; preferredPhone: string; textPermission: boolean;
   price: { monthlyCents: number; setupCents: number; firstPaymentCents: number; customRate: boolean } | null };
@@ -346,6 +347,20 @@ export default function OwnerServicePlansPage() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not review the tier."); }
     finally { setWorking(""); }
   };
+  const verifyFirstPayment = async (row: Account) => {
+    setWorking(row.carrierId); setMessage("");
+    try {
+      const result = await httpsCallable<{ carrierId: string }, { status: string; changed: boolean }>(
+        functions, "verifyRefundedSetupV2")({ carrierId: row.carrierId });
+      await load();
+      setMessage(`${row.companyName}: ${result.data.status === "refunded"
+        ? "The first payment was fully refunded. The $99 setup credit was removed. The subscription stays active until separately ended."
+        : result.data.status === "paid"
+          ? "The first payment is paid. No refund adjustment was needed."
+          : "No matching first setup payment was found. Review this account before changing billing."}`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not check the first payment."); }
+    finally { setWorking(""); }
+  };
   const visibleAccounts = accounts.filter(row =>
     ["needs_custom_price", "quoted", "accepted", "paid_setup", "active"].includes(row.status));
   if (!servicePlansV2Enabled || Platform.OS !== "web") return <View style={styles.page}><Text>This owner workspace is available on the website after the new plans launch.</Text></View>;
@@ -359,7 +374,7 @@ export default function OwnerServicePlansPage() {
           {loading || setupLoading ? "Refreshing…" : "Refresh requests"}</Text></Pressable>
       {loading && <ActivityIndicator />}
       {authorized === false && <Text style={styles.error}>This account does not have owner access. Sign in with the owner account.</Text>}
-      {!!message && <Text style={message.includes("one-time setup completed") || message.includes("unpaid request was declined") || message.includes("initial scope recorded") || message.includes("Billing") ? styles.body : styles.error} accessibilityRole="alert">{message}</Text>}
+      {!!message && <Text style={message.includes("one-time setup completed") || message.includes("unpaid request was declined") || message.includes("initial scope recorded") || message.includes("Billing") || message.includes("first payment") ? styles.body : styles.error} accessibilityRole="alert">{message}</Text>}
       {authorized && visibleAccounts.length === 0 && <Text style={styles.body}>No open service-plan requests or active plans on this page.</Text>}
       {visibleAccounts.map(row => <View key={row.carrierId} style={styles.card}>
         <Text style={styles.heading}>{row.companyName} · {row.plan === "assisted" ? "Assisted Tracking" : "Managed Support"}</Text>
@@ -377,6 +392,7 @@ export default function OwnerServicePlansPage() {
         {row.status === "accepted" && <Text style={styles.body}>Next step: waiting for the customer to complete checkout. Do not start service yet.</Text>}
         {row.status === "paid_setup" && <Text style={styles.body}>Next step: verify the paid driver and equipment list, enter missing records, then start service. The Company entries below are customer answers, not verified dashboard dates. Starting service opens this company's Company, Driver, and Fleet work so you can review each requirement.</Text>}
         {row.price && <Text style={styles.body}>First payment {money(row.price.firstPaymentCents)}, including {money(row.price.setupCents)} account setup.</Text>}
+        {row.firstPaymentRefunded && <Text style={styles.error}>First payment refunded. The $99 setup credit has been removed. This subscription may still renew until ended separately.</Text>}
         <Text style={styles.body}>Email: {row.preferredEmail || "not provided"} · Phone: {row.preferredPhone || "not provided"} · Service texts: {row.textPermission ? "yes" : "no"}</Text>
         <Text style={styles.body}>Intake: {row.intake.drivers.length} new drivers ({row.intake.drivers.join(", ") || "none"}); trucks {row.intake.trucks.join(", ") || "none"}; trailers {row.intake.trailers.join(", ") || "none"}. DQ files quoted: {row.dqFiles}.</Text>
         {["paid_setup", "active"].includes(row.status) && <SetupAnswers carrierId={row.carrierId} status={row.onboardingStatus} />}
@@ -416,6 +432,8 @@ export default function OwnerServicePlansPage() {
         </Pressable>}
         {row.status === "active" && !row.cancelAtPeriodEnd && <Pressable style={styles.secondary}
           disabled={!!working} onPress={() => void reconcileTier(row)}><Text style={styles.link}>Verify driver tier and billing</Text></Pressable>}
+        {row.status === "active" && <Pressable style={styles.secondary}
+          disabled={!!working} onPress={() => void verifyFirstPayment(row)}><Text style={styles.link}>Check first payment and refund</Text></Pressable>}
       </View>)}
       {!!cursor && <Pressable style={styles.secondary} disabled={loading} onPress={() => void load(cursor)}><Text style={styles.link}>{loading ? "Loading…" : "Load more companies"}</Text></Pressable>}
       <Text style={styles.title}>One-time $99 account setup</Text>

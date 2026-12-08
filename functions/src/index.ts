@@ -26,7 +26,7 @@ import { recordReferralParticipation } from "./referralEligibility";
 import { isLiveAppSubscription, isManagedSubscription } from "./subscriptionKinds";
 import { blocksAppOnlyCheckoutForManagedSignup, handleManagedCheckout, managedItems, scheduleManagedCancellation, syncManagedSubscription } from "./managedQuotes";
 import { quoteUsesCurrentManagedRates } from "./managedPricing";
-import { handleDqFileV2Checkout, handleFreeSetupV2Checkout, handleServicePlanV2Checkout, syncServicePlanV2Subscription } from "./servicePlansV2";
+import { handleDqFileV2Checkout, handleFreeSetupV2Checkout, handleServicePlanV2Checkout, reconcileSetupRefundV2FromCharge, syncServicePlanV2Subscription } from "./servicePlansV2";
 import { managedIntake } from "./managedIntake";
 import { managedRoster } from "./managedRoster";
 import { requireManagedSupportAvailable } from "./managedRollout";
@@ -3149,6 +3149,7 @@ if (eventClaimed === "busy") {
         const charge = event.data.object as Stripe.Charge;
         await reconcileReferralCharge(db, stripe, event.id, charge.id,
           [stripeCompanyPriceId.value(), stripeDriverPriceId.value()]);
+        await reconcileSetupRefundV2FromCharge(stripe, charge.id);
         break;
       }
 
@@ -3169,8 +3170,11 @@ if (eventClaimed === "busy") {
       case "refund.failed": {
         const refund = event.data.object as Stripe.Refund;
         const chargeId = stringId(refund.charge);
-        if (chargeId) await reconcileReferralCharge(db, stripe, event.id, chargeId,
-          [stripeCompanyPriceId.value(), stripeDriverPriceId.value()]);
+        if (chargeId) {
+          await reconcileReferralCharge(db, stripe, event.id, chargeId,
+            [stripeCompanyPriceId.value(), stripeDriverPriceId.value()]);
+          await reconcileSetupRefundV2FromCharge(stripe, chargeId);
+        }
         break;
       }
       case "credit_note.created":
@@ -3283,7 +3287,7 @@ export { getServicePlanV2, requestServicePlanV2, setCustomServicePlanPriceV2,
   listServicePlansV2, createFreeSetupCheckoutV2,
   listDqFileOrdersV2, createDqFileCheckoutV2, completeDqFileOrderV2,
   listFreeSetupRequestsV2, completeFreeSetupWorkV2, addFreeSetupUnitV2,
-  reconcileServicePlanTierV2, reconcileServicePlanTierOnDriverChangeV2,
+  reconcileServicePlanTierV2, reconcileServicePlanTierOnDriverChangeV2, verifyRefundedSetupV2,
   reconcileServicePlanTiersDailyV2 } from "./servicePlansV2";
 export { getManagedServiceQuote, prepareManagedSignupQuote, prepareManagedServiceQuote, acceptManagedServiceQuote, createManagedCheckoutSession,
   withdrawManagedServiceQuote, closeUnpaidManagedServiceQuote,

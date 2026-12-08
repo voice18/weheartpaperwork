@@ -12,6 +12,7 @@ import { managedIntake } from "./managedIntake";
 import { managedRoster } from "./managedRoster";
 import { freeSetupOpen } from "./freeSetupAccess";
 import { servicePlansEnabled, stripeModeForProject } from "./servicePlanRelease";
+import { setupPaymentFullyRefunded } from "./setupRefundDecision";
 
 const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
 const db = () => admin.firestore();
@@ -47,6 +48,99 @@ function id(value: unknown): string {
 function paidSetup(value: FirebaseFirestore.DocumentData | undefined): boolean {
   return value?.status === "paid" || value?.status === "waived";
 }
+function stripeId(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object" && "id" in value && typeof value.id === "string") return value.id;
+  return null;
+}
+
+/** Verify the original Checkout charge before changing a customer's setup credit. */
+export async function reconcileSetupRefundV2ForCarrier(stripe: Stripe, carrierId: string,
+  expectedChargeId?: string): Promise<{ status: string; changed: boolean }> {
+  const setupRef = db().collection("serviceSetupV2").doc(id(carrierId));
+  const setup = await setupRef.get();
+  const saved = setup.data();
+  if (!saved || !["service_plan_v2", "free_setup_v2"].includes(saved.source) ||
+      !["paid", "refunded"].includes(saved.status) || typeof saved.checkoutSessionId !== "string")
+    return { status: "no_matching_setup_payment", changed: false };
+
+  const session = await stripe.checkout.sessions.retrieve(saved.checkoutSessionId);
+  if (session.metadata?.carrierId !== carrierId || session.metadata?.serviceKind !== saved.source ||
+      session.payment_status !== "paid" ||
+      session.livemode !== (stripeModeForProject(projectId()).secretPrefix === "sk_live_"))
+    throw new Error("The original setup checkout does not match this account.");
+  let paymentIntentId = stripeId(session.payment_intent);
+  if (session.mode === "subscription") {
+    const invoiceId = stripeId(session.invoice);
+    if (!invoiceId) throw new Error("The original subscription invoice is unavailable.");
+    const payments = await stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 });
+    paymentIntentId = stripeId(payments.data.find(row => row.status === "paid" &&
+      row.payment.type === "payment_intent")?.payment.payment_intent);
+  }
+  if (!paymentIntentId) throw new Error("The original setup payment is unavailable.");
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+  const chargeId = stripeId(intent.latest_charge);
+  if (!chargeId) throw new Error("The original setup charge is unavailable.");
+  if (expectedChargeId && chargeId !== expectedChargeId)
+    return { status: "different_payment", changed: false };
+  const charge = await stripe.charges.retrieve(chargeId);
+  const refunded = setupPaymentFullyRefunded({
+    checkoutSessionId: session.id, recordedCheckoutSessionId: saved.checkoutSessionId,
+    chargeId: charge.id, expectedChargeId, chargeAmount: charge.amount,
+    refundedAmount: charge.amount_refunded, refunded: charge.refunded,
+  });
+  const nextStatus = refunded ? "refunded" : "paid";
+  if (saved.status === nextStatus) return { status: nextStatus, changed: false };
+  const billingRef = db().collection("servicePlanBillingV2").doc(carrierId);
+  const managedBillingRef = db().collection("managedServiceBilling").doc(carrierId);
+  const changed = await db().runTransaction(async tx => {
+    const [currentSetup, billing] = await Promise.all([tx.get(setupRef), tx.get(billingRef)]);
+    const current = currentSetup.data();
+    if (current?.checkoutSessionId !== session.id || current?.source !== saved.source ||
+        !["paid", "refunded"].includes(current?.status)) return false;
+    if (current.status === nextStatus) return false;
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(setupRef, { status: nextStatus, refundedAt: refunded ? now : null,
+      refundChargeId: refunded ? charge.id : null, refundCheckedAt: now });
+    if (saved.source === "service_plan_v2" &&
+        billing.data()?.stripeSubscriptionId === stripeId(session.subscription)) {
+      tx.set(billingRef, { firstPaymentRefunded: refunded, updatedAt: now }, { merge: true });
+      tx.set(managedBillingRef, { firstPaymentRefunded: refunded, updatedAt: now }, { merge: true });
+    }
+    return true;
+  });
+  return { status: nextStatus, changed };
+}
+
+/** Refund webhooks find the account from Stripe, then verify its exact original checkout. */
+export async function reconcileSetupRefundV2FromCharge(stripe: Stripe, chargeId: string): Promise<void> {
+  const charge = await stripe.charges.retrieve(chargeId);
+  const paymentIntentId = stripeId(charge.payment_intent);
+  if (!paymentIntentId) return;
+  const sessions = await stripe.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 10 });
+  for (const session of sessions.data) {
+    if (session.metadata?.serviceKind === "free_setup_v2" && session.metadata.carrierId)
+      await reconcileSetupRefundV2ForCarrier(stripe, session.metadata.carrierId, charge.id);
+  }
+  const invoicePayments = await stripe.invoicePayments.list({
+    payment: { type: "payment_intent", payment_intent: paymentIntentId }, limit: 10 });
+  for (const payment of invoicePayments.data) {
+    const invoiceId = stripeId(payment.invoice);
+    if (!invoiceId) continue;
+    const invoice = await stripe.invoices.retrieve(invoiceId);
+    const subscriptionId = stripeId(invoice.parent?.subscription_details?.subscription);
+    if (!subscriptionId) continue;
+    const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+    if (subscription.metadata.serviceKind === "service_plan_v2" && subscription.metadata.carrierId)
+      await reconcileSetupRefundV2ForCarrier(stripe, subscription.metadata.carrierId, charge.id);
+  }
+}
+
+export const verifyRefundedSetupV2 = onCall({ region: "us-central1", secrets: [stripeSecretKey] }, async request => {
+  stagingOnly();
+  owner(request.auth);
+  return reconcileSetupRefundV2ForCarrier(testStripe(), id(request.data?.carrierId));
+});
 function plan(value: unknown): "assisted" | "managed" {
   if (value !== "assisted" && value !== "managed")
     throw new HttpsError("invalid-argument", "Choose Assisted or Managed.");
@@ -85,6 +179,7 @@ export const getServicePlanV2 = onCall({ region: "us-central1" }, async request 
   ]);
   return { quote: quote.exists ? publicQuote(quote.data()!) : null,
     billing: billing.exists ? billing.data() : null, setupPaid: paidSetup(setup.data()),
+    setupRefunded: setup.data()?.status === "refunded",
     setupWorkStatus: setup.data()?.workStatus || null,
     existingDriverCount: activeDriverCount(drivers) };
 });
@@ -410,12 +505,14 @@ export async function handleServicePlanV2Checkout(stripe: Stripe, session: Strip
     tx.set(billingRef, { plan: row.plan, status: subscription.status,
       stripeSubscriptionId: subscription.id, stripeCustomerId: session.customer,
       monthlyAmountCents: monthly, quoteId, setupStatus: "in_progress",
+      firstPaymentRefunded: false,
       activeDrivers: row.activeDrivers, tierBand: row.price.band, tierReviewRequired: false,
       updatedAt: now });
     tx.set(db().collection("managedServiceBilling").doc(carrierId), {
       status: subscription.status, stripeSubscriptionId: subscription.id,
       monthlyAmountCents: monthly, quoteId, servicePlanVersion: 2, plan: row.plan,
       setupStatus: "in_progress",
+      firstPaymentRefunded: false,
       updatedAt: now,
     }, { merge: true });
     tx.create(db().collection("mail").doc(`service_plan_v2_paid_${quoteId}`), {
@@ -935,6 +1032,7 @@ export const listServicePlansV2 = onCall({ region: "us-central1" }, async reques
     return { carrierId: row.id, ...publicQuote(row.data()),
       billingStatus: billing.data()?.status || null,
       billingMonthlyCents: billing.data()?.monthlyAmountCents ?? null,
+      firstPaymentRefunded: billing.data()?.firstPaymentRefunded === true,
       onboardingStatus: onboarding.data()?.purchaseKey === `plan:${row.data()?.quoteId}`
         ? onboarding.data()?.status || "not_started" : "not_started",
       currentDriverCount: billing.data()?.activeDrivers ?? null,
