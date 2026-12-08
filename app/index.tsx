@@ -55,11 +55,10 @@ export default function WebLandingPage() {
           </Text>
 
           <Text style={styles.heroDescription}>
-            A simple deadline and recordkeeping system for carriers
-            who handle their own compliance. Track company filings,
-            driver qualification setup, quarterly IFTA returns, and
-            truck and trailer renewals without paying for a managed
-            compliance service.
+            Track company, driver, truck, and trailer deadlines in the
+            free app. Choose Assisted Tracking for alerts and filing
+            instructions, or Managed Support for help maintaining
+            verified dates and following up on open work.
           </Text>
 
           <View style={styles.heroButtons}>
@@ -226,22 +225,20 @@ export default function WebLandingPage() {
         <View style={styles.greenSectionInner}>
           <View style={styles.greenSectionHeading}>
             <Text style={styles.eyebrow}>
-              FOR CARRIERS WHO DO THEIR OWN PAPERWORK
+              CHOOSE THE HELP THAT FITS
             </Text>
 
             <Text style={styles.sectionTitle}>
-              A compliance system, not a compliance service.
+              Start free. Add help when you need it.
             </Text>
           </View>
 
           <Text style={styles.greenSectionText}>
-            If you want someone to file forms, manage audits, and
-            answer FMCSA for you, you need a full-service provider.
-            If you are capable of handling the work and need one
-            dependable place to see what is due, that is what We
-            Heart Paperwork is built for. An owner-operator pays $36
-            a year—less than the $50 minimum penalty for one late
-            IFTA return.
+            Keep your records and reminders in the free app, or choose
+            paid help with deadlines and verified tracking. We explain
+            the next steps and follow up; your company completes or
+            authorizes filings and inspections and pays outside fees.
+            See the current prices before choosing a plan.
           </Text>
           <View style={styles.positionLinks}>
             <Link href={"/compliance-service-or-tracker" as any} asChild>

@@ -4,11 +4,11 @@ export default function ComplianceServiceOrTrackerPage() {
   return (
     <EditorialPage
       title="DOT Compliance Service or Tracker? | We Heart Paperwork"
-      description="Decide whether your trucking company needs a managed DOT compliance service or a simple system for tracking deadlines and records."
+      description="Compare free compliance tracking, Assisted Tracking, Managed Support, and a full-service filing provider."
       canonical="https://weheartpaperwork.com/compliance-service-or-tracker"
       eyebrow="CHOOSING THE RIGHT KIND OF HELP"
-      heading="Do you need a compliance service, or just a system?"
-      intro="Both can be useful. They solve different problems. The right choice depends on whether you want someone else to do the compliance work or you plan to handle it yourself."
+      heading="How much help does your company need?"
+      intro="Choose free tracking, paid help with deadlines and records, or a provider that completes filings for you. The right choice depends on who will do the work."
       sections={[
         {
           heading: "Choose a full-service provider when you want the work handled",
@@ -35,7 +35,7 @@ export default function ComplianceServiceOrTrackerPage() {
             "You want each driver, truck, and trailer clearly separated.",
             "You do not want to pay for services you will not use."
           ],
-          callout: "We Heart Paperwork is the second option. You do the filing. The app keeps the clock and the record organized."
+          callout: "The We Heart Paperwork app is free. Assisted Tracking adds alerts and filing instructions. Managed Support adds help maintaining verified dates and following up. Your company completes or authorizes filings and inspections and pays outside fees."
         },
         {
           heading: "What We Heart Paperwork does—and does not do",
@@ -49,8 +49,8 @@ export default function ComplianceServiceOrTrackerPage() {
         {
           heading: "The simple test",
           paragraphs: [
-            "Ask one question: if the app reminded you today, would you know how to complete the work? If the answer is yes, a tracker may be enough. If the answer is no and you want somebody responsible for doing it, look for a qualified full-service provider.",
-            "There is no benefit in buying the bigger service simply because it has more features. There is also no benefit in buying a tracker when what you actually need is hands-on help."
+            "If your team can keep its records current, start with the free app. If you want alerts and instructions, choose Assisted Tracking. If you want us to maintain verified tracking dates and follow up, choose Managed Support. If you want someone else to file forms or represent your company, choose a provider whose contract includes that work.",
+            "Review the current scope and price of each option before you choose."
           ]
         }
       ]}
