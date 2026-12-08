@@ -11,6 +11,7 @@ type Account = { carrierId: string; quoteId: string; companyName: string; status
   intake: { drivers: string[]; trucks: string[]; trailers: string[] }; intakeConfirmed: boolean; dqFiles: number;
   billingStatus: string | null; billingMonthlyCents: number | null;
   currentDriverCount: number | null; tierReviewRequired: boolean; cancelAtPeriodEnd: boolean;
+  cancelAtMillis: number | null;
   firstPaymentRefunded: boolean;
   unitScopeNeedsReview: boolean;
   preferredEmail: string; preferredPhone: string; textPermission: boolean;
@@ -361,8 +362,34 @@ export default function OwnerServicePlansPage() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not check the first payment."); }
     finally { setWorking(""); }
   };
+  const endPaidHelp = async (row: Account, when: "period_end" | "now") => {
+    const customer = `${row.companyName} (${row.preferredEmail || row.carrierId})`;
+    const timing = when === "now"
+      ? "End paid help immediately? Managed or Assisted work will stop now. This does not issue a refund. The free app and saved records remain available."
+      : "End paid help at the end of the current billing period? Service continues until then and will not renew. The free app and saved records remain available.";
+    if (!window.confirm(`${customer}\n\n${timing}\n\nOnly this customer's paid-help plan will change.`)) return;
+    if (when === "now") {
+      const expected = row.preferredEmail || row.carrierId;
+      const typed = window.prompt(`To end paid help immediately for ${customer}, type ${expected} exactly:`);
+      if (typed?.trim().toLowerCase() !== expected.toLowerCase()) {
+        setMessage("Immediate end was not submitted. The paid plan has not changed.");
+        return;
+      }
+    }
+    setWorking(row.carrierId); setMessage("");
+    try {
+      const result = await httpsCallable<{ carrierId: string; quoteId: string; when: "period_end" | "now" },
+        { status: string; cancelAtPeriodEnd: boolean; endAtMillis: number | null }>(
+          functions, "endOwnerServicePlanV2")({ carrierId: row.carrierId, quoteId: row.quoteId, when });
+      await load();
+      setMessage(`${customer}: Billing ${when === "now" ? "ended immediately" :
+        `will end ${result.data.endAtMillis ? new Date(result.data.endAtMillis).toLocaleDateString() : "at the current period end"}`}. The free app and records remain available. No refund was issued.`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not end paid help. Check billing before trying again."); }
+    finally { setWorking(""); }
+  };
   const visibleAccounts = accounts.filter(row =>
     ["needs_custom_price", "quoted", "accepted", "paid_setup", "active"].includes(row.status));
+  const endedAccounts = accounts.filter(row => row.status === "ended");
   if (!servicePlansV2Enabled || Platform.OS !== "web") return <View style={styles.page}><Text>This owner workspace is available on the website after the new plans launch.</Text></View>;
   return <ScrollView contentContainerStyle={styles.page}>
     <View style={styles.wrap}>
@@ -379,12 +406,12 @@ export default function OwnerServicePlansPage() {
       {visibleAccounts.map(row => <View key={row.carrierId} style={styles.card}>
         <Text style={styles.heading}>{row.companyName} · {row.plan === "assisted" ? "Assisted Tracking" : "Managed Support"}</Text>
         {row.status === "active" && row.billingStatus && row.billingMonthlyCents != null ? <>
-          <Text style={styles.heading}>Current billing · {money(row.billingMonthlyCents)}/month{row.cancelAtPeriodEnd ? " · ending at period end" : ""}</Text>
+          <Text style={styles.heading}>Current billing · {money(row.billingMonthlyCents)}/month{row.cancelAtPeriodEnd || row.cancelAtMillis ? " · ending as scheduled" : ""}</Text>
           <Text style={styles.body}>{row.currentDriverCount === null ? "Driver count awaiting billing check" : `${row.currentDriverCount} active ${row.currentDriverCount === 1 ? "driver" : "drivers"} at the last billing check`}</Text>
           <Text style={styles.body}>Original signup quote · {row.activeDrivers} {row.activeDrivers === 1 ? "driver" : "drivers"} · {row.price ? `${money(row.price.monthlyCents)}/month` : "custom price"}. This preserves the agreed starting price for your records; current billing is shown above.</Text>
         </> : <>
           <Text style={styles.body}>{row.status.replace(/_/g, " ")} · {row.activeDrivers} quoted {row.activeDrivers === 1 ? "driver" : "drivers"} · {row.price ? `${money(row.price.monthlyCents)}/month` : "custom price needed"}</Text>
-          {row.billingStatus && <Text style={styles.body}>Billing: {row.billingStatus}{row.cancelAtPeriodEnd ? " · ending at period end" : ""} · current monthly rate {money(row.billingMonthlyCents || 0)}</Text>}
+          {row.billingStatus && <Text style={styles.body}>Billing: {row.billingStatus}{row.cancelAtPeriodEnd || row.cancelAtMillis ? " · ending as scheduled" : ""} · current monthly rate {money(row.billingMonthlyCents || 0)}</Text>}
         </>}
         {row.tierReviewRequired && <Text style={styles.error}>Driver count needs a custom-price review. The agreed rate has not changed.</Text>}
         {row.status === "needs_custom_price" && <Text style={styles.error}>Next step: set a custom monthly price. The customer cannot accept or pay until you do.</Text>}
@@ -430,11 +457,32 @@ export default function OwnerServicePlansPage() {
           disabled={!!working} onPress={() => void initializeUnitScope(row)}>
           <Text style={styles.link}>Confirm initial covered units</Text>
         </Pressable>}
-        {row.status === "active" && !row.cancelAtPeriodEnd && <Pressable style={styles.secondary}
+        {row.status === "active" && !row.cancelAtPeriodEnd && !row.cancelAtMillis && <Pressable style={styles.secondary}
           disabled={!!working} onPress={() => void reconcileTier(row)}><Text style={styles.link}>Verify driver tier and billing</Text></Pressable>}
         {row.status === "active" && <Pressable style={styles.secondary}
           disabled={!!working} onPress={() => void verifyFirstPayment(row)}><Text style={styles.link}>Check first payment and refund</Text></Pressable>}
+        {["paid_setup", "active"].includes(row.status) &&
+          ["active", "trialing", "past_due"].includes(row.billingStatus || "") && <View style={styles.controls}>
+          <Text style={styles.heading}>End paid help for this customer</Text>
+          <Text style={styles.body}>This affects {row.plan === "assisted" ? "Assisted Tracking" : "Managed Support"} only. Their free app and records stay available. Ending paid help does not refund a payment.</Text>
+          {row.cancelAtPeriodEnd || row.cancelAtMillis ?
+            <Text style={styles.body}>Already scheduled to end{row.cancelAtMillis ? ` on ${new Date(row.cancelAtMillis).toLocaleDateString()}` : " at the paid period end"}. You can still end it immediately.</Text> :
+            <Pressable style={styles.secondary} disabled={!!working} onPress={() => void endPaidHelp(row, "period_end")}>
+              <Text style={styles.link}>Schedule paid help to end at period end</Text>
+            </Pressable>}
+          <Pressable style={styles.secondary} disabled={!!working} onPress={() => void endPaidHelp(row, "now")}>
+            <Text style={styles.link}>End paid help immediately · no automatic refund</Text>
+          </Pressable>
+        </View>}
       </View>)}
+      {endedAccounts.length > 0 && <>
+        <Text style={styles.title}>Ended paid plans</Text>
+        <Text style={styles.body}>These plans no longer renew. Customers keep their free app and saved records.</Text>
+        {endedAccounts.map(row => <View key={row.carrierId} style={styles.card}>
+          <Text style={styles.heading}>{row.companyName} · {row.plan === "assisted" ? "Assisted Tracking" : "Managed Support"} · ended</Text>
+          <Text style={styles.body}>{row.preferredEmail || row.carrierId} · Stripe status: {row.billingStatus || "pending update"}</Text>
+        </View>)}
+      </>}
       {!!cursor && <Pressable style={styles.secondary} disabled={loading} onPress={() => void load(cursor)}><Text style={styles.link}>{loading ? "Loading…" : "Load more companies"}</Text></Pressable>}
       <Text style={styles.title}>One-time $99 account setup</Text>
       <Text style={styles.body}>Setup only. Open each customer's Company, Driver, and Fleet records, enter verified starting dates, then mark the setup complete. Their app stays free. This does not enroll them in ongoing Assisted Tracking or Managed Support.</Text>

@@ -3282,7 +3282,7 @@ export { activateFreeTracking } from "./freeTracking";
 export { getPaidOnboardingV2, savePaidOnboardingV2 } from "./paidOnboardingV2";
 export { getServicePlanV2, requestServicePlanV2, setCustomServicePlanPriceV2,
   acceptServicePlanV2, withdrawServicePlanV2, declineServicePlanQuoteV2,
-  createServicePlanCheckoutV2, createServicePlanPortalV2, endServicePlanV2,
+  createServicePlanCheckoutV2, createServicePlanPortalV2, endServicePlanV2, endOwnerServicePlanV2,
   startServicePlanV2, initializeServicePlanV2UnitScope, reviewServicePlanV2Unit, enterServicePlanIntakeV2,
   listServicePlansV2, createFreeSetupCheckoutV2,
   listDqFileOrdersV2, createDqFileCheckoutV2, completeDqFileOrderV2,

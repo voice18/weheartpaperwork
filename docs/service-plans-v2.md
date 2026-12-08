@@ -27,7 +27,7 @@ Free customers maintain all dates, records, and completion history. Assisted cus
 2. A new Assisted or Managed customer sees the exact tier, $99 setup, optional DQ work, and one checkout. Billing begins after payment; service is visibly in setup until the owner activates it.
 3. Free-to-paid upgrade charges setup only if it was never paid or waived. To switch Assisted and Managed, end the current plan at its paid-through date, then accept a fresh quote for the other plan. Free app access and records continue throughout; account setup is not charged again.
 4. Driver additions or removals within a band do not alter the price. Crossing a standard band changes the next billing amount after the customer accepted that rule in the original quote. The customer receives an email notice. More than ten drivers requires custom review.
-5. Ending Assisted or Managed ends that paid service at the paid-through date. The Free app, its records, and reminders continue. Account deletion is a separate action.
+5. Customers can schedule Assisted or Managed to end at the paid-through date. In the owner plan list, an owner can schedule the same end or end paid help immediately after confirming the exact account. Immediate end does not automatically refund a payment. Both actions keep the Free app, records, and reminders; account deletion is separate. The owner list retains ended plans for review.
 6. Paid plan access is based on verified Stripe state. A stale quote, stale roster, missing setup ledger, or Stripe mismatch stops activation and shows an actionable error.
 7. Legacy app and managed subscriptions are not modified by the v2 rollout. Each migration is reviewed against Stripe and the customer sees one exact replacement quote before any old charge is ended.
 

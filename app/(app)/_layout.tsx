@@ -42,6 +42,8 @@ async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> 
 
 export default function AppLayout() {
   const pathname = usePathname();
+  const ownerWorkspace = Platform.OS === "web" &&
+    ["/owner-managed", "/owner-service-plans"].includes(pathname);
 
   const [isAuthenticated, setIsAuthenticated] =
   useState(false);
@@ -73,6 +75,11 @@ export default function AppLayout() {
       const user = auth.currentUser;
       if (!user) {
         setIsAuthenticated(false);
+        setBillingLoaded(true);
+        return;
+      }
+      if (ownerWorkspace) {
+        setIsAuthenticated(true);
         setBillingLoaded(true);
         return;
       }
@@ -114,7 +121,7 @@ export default function AppLayout() {
 
       // Owner authorization is enforced by the workspace using ownerAdmin.
       // Do not require a customer subscription merely to reach that check.
-      if (Platform.OS === "web" && ["/owner-managed", "/owner-service-plans"].includes(window.location.pathname)) {
+      if (ownerWorkspace) {
         setBilling(null);
         setBillingLoaded(true);
         return;
@@ -228,7 +235,7 @@ if (hasAccess && isSubscriptionPage) {
   // carrier and billing state on the server. A slow Firestore read must not
   // leave a newly created account on a spinner before it can choose Free.
   const canShowPlanChoice = Platform.OS === "web" && pathname.endsWith("/service-choice") && isAuthenticated;
-  if (!isAuthenticated || (!billingLoaded && !canShowPlanChoice)) {
+  if (!isAuthenticated || (!billingLoaded && !canShowPlanChoice && !ownerWorkspace)) {
   return (
     <View style={styles.loadingScreen}>
       <ActivityIndicator size="large" />
@@ -236,6 +243,9 @@ if (hasAccess && isSubscriptionPage) {
         <Text style={styles.loadingText}>Still connecting to your account.</Text>
         <Pressable style={styles.retryButton} onPress={() => { void retryAccountCheck(); }} disabled={retrying}>
           <Text style={styles.retryText}>{retrying ? "Trying…" : "Try again"}</Text>
+        </Pressable>
+        <Pressable style={styles.retryButton} onPress={() => { void signOut(auth); }}>
+          <Text style={styles.retryText}>Sign out and switch accounts</Text>
         </Pressable>
         {!!connectionError && <Text style={styles.loadingText}>{connectionError}</Text>}
       </>}

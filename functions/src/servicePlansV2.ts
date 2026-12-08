@@ -727,6 +727,66 @@ export const endServicePlanV2 = onCall({ region: "us-central1", secrets: [stripe
   return { status: latest.status, cancelAtPeriodEnd: latest.cancel_at_period_end };
 });
 
+/** Keep Stripe's two end paths explicit. Immediate end does not create an invoice or prorated credit. */
+export async function endOwnerServicePlanSubscriptionV2(stripe: Stripe, current: Stripe.Subscription,
+  when: "period_end" | "now"): Promise<Stripe.Subscription> {
+  if (when === "now")
+    return stripe.subscriptions.cancel(current.id, { prorate: false, invoice_now: false },
+      { idempotencyKey: `owner_service_plan_v2_now_${current.id}` });
+  if (current.cancel_at_period_end || current.cancel_at) return current;
+  await stripe.subscriptions.update(current.id, { cancel_at_period_end: true },
+    { idempotencyKey: `owner_service_plan_v2_period_end_${current.id}` });
+  return stripe.subscriptions.retrieve(current.id);
+}
+
+/** An owner can end only the selected Assisted or Managed subscription; the free app stays available. */
+export const endOwnerServicePlanV2 = onCall({ region: "us-central1", secrets: [stripeSecretKey] }, async request => {
+  stagingOnly();
+  const actor = owner(request.auth);
+  const carrierId = id(request.data?.carrierId);
+  const quoteId = id(request.data?.quoteId);
+  const when = request.data?.when;
+  if (when !== "period_end" && when !== "now")
+    throw new HttpsError("invalid-argument", "Choose when paid help should end.");
+  const [quote, billing] = await Promise.all([
+    db().collection("servicePlanQuotesV2").doc(carrierId).get(),
+    db().collection("servicePlanBillingV2").doc(carrierId).get(),
+  ]);
+  const savedQuote = quote.data();
+  const savedBilling = billing.data();
+  if (!savedQuote || !savedBilling || savedQuote.quoteId !== quoteId ||
+      savedBilling.quoteId !== quoteId ||
+      !["paid_setup", "active"].includes(savedQuote.status) ||
+      typeof savedBilling.stripeSubscriptionId !== "string")
+    throw new HttpsError("failed-precondition", "This paid plan has changed. Refresh before ending it.");
+  const stripe = testStripe();
+  const subscriptionId = savedBilling.stripeSubscriptionId;
+  const current = await stripe.subscriptions.retrieve(subscriptionId);
+  if (current.metadata.carrierId !== carrierId ||
+      current.metadata.quoteId !== quoteId ||
+      current.metadata.serviceKind !== "service_plan_v2" ||
+      current.customer !== savedBilling.stripeCustomerId)
+    throw new HttpsError("failed-precondition", "Stripe billing does not match this active paid plan. Refresh before ending it.");
+  if (current.status === "canceled") {
+    await syncServicePlanV2Subscription(current);
+    return { status: "canceled", cancelAtPeriodEnd: false, endAtMillis: null };
+  }
+  if (!["active", "trialing", "past_due"].includes(current.status))
+    throw new HttpsError("failed-precondition", "Stripe billing does not match this active paid plan. Refresh before ending it.");
+  const latest = await endOwnerServicePlanSubscriptionV2(stripe, current, when);
+  await syncServicePlanV2Subscription(latest);
+  await db().collection("servicePlanBillingV2").doc(carrierId).collection("ownerActions")
+    .doc(`${subscriptionId}_${when}`).set({
+      action: when === "now" ? "ended_immediately" : "scheduled_to_end",
+      actor, quoteId, stripeSubscriptionId: subscriptionId,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  return { status: latest.status, cancelAtPeriodEnd: latest.cancel_at_period_end,
+    endAtMillis: latest.cancel_at ? latest.cancel_at * 1000 :
+      latest.cancel_at_period_end
+        ? Math.max(...latest.items.data.map(item => item.current_period_end ?? 0)) * 1000 : null };
+});
+
 export const createServicePlanPortalV2 = onCall({ region: "us-central1", secrets: [stripeSecretKey] }, async request => {
   stagingOnly();
   const carrierId = uid(request.auth);
@@ -1039,7 +1099,8 @@ export const listServicePlansV2 = onCall({ region: "us-central1" }, async reques
       unitScopeNeedsReview: coverage.data()?.servicePlanVersion === 2 &&
         coverage.data()?.status === "active" && coverage.data()?.managedUnitIds == null,
       tierReviewRequired: billing.data()?.tierReviewRequired === true,
-      cancelAtPeriodEnd: billing.data()?.cancelAtPeriodEnd === true };
+      cancelAtPeriodEnd: billing.data()?.cancelAtPeriodEnd === true,
+      cancelAtMillis: billing.data()?.cancelAt?.toMillis?.() ?? null };
   }));
   return { accounts: accounts.filter((row): row is NonNullable<typeof row> => row !== null),
     nextCursor: quotes.size > 50 ? quotes.docs[49].id : null };
