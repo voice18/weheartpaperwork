@@ -31,7 +31,7 @@ export default function Login() {
   const referralCode = firstParam(params.ref);
   const requestedReturnTo = firstParam(params.returnTo);
   const returnTo = requestedReturnTo === "/review" || requestedReturnTo === "/owner-managed" ||
-    requestedReturnTo === "/owner-service-plans"
+    requestedReturnTo === "/owner-service-plans" || requestedReturnTo === "/owner-ucr" || requestedReturnTo === "/ucr-service"
     ? requestedReturnTo : isWeb && hasOwnerReturn() ? ownerReturnPath() : null;
   const requestedMode: AuthMode = isWeb && firstParam(params.mode) === "create" ? "create" : "login";
   const [mode, setMode] = useState<AuthMode>(requestedMode);
@@ -82,17 +82,18 @@ export default function Login() {
       } else {
         if (isWeb && returnTo === "/owner-managed") rememberOwnerReturn("/owner-managed");
         if (isWeb && returnTo === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
+        if (isWeb && returnTo === "/owner-ucr") rememberOwnerReturn("/owner-ucr");
         const signedIn = await signInWithEmailAndPassword(auth, cleanedEmail, password);
         if (isWeb && returnTo !== "/review") {
           const token = await getIdTokenResult(signedIn.user, true);
           if (token.claims.ownerAdmin === true) {
-            const destination = returnTo === "/owner-service-plans" ? "/owner-service-plans" : "/owner-managed";
+            const destination = returnTo === "/owner-service-plans" ? "/owner-service-plans" : returnTo === "/owner-ucr" ? "/owner-ucr" : "/owner-managed";
             rememberOwnerReturn(destination);
-            router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : "/(app)/owner-managed") as any);
+            router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : destination === "/owner-ucr" ? "/(app)/owner-ucr" : "/(app)/owner-managed") as any);
             return;
           }
           clearOwnerReturn();
-          if (returnTo === "/owner-managed" || returnTo === "/owner-service-plans") {
+          if (returnTo === "/owner-managed" || returnTo === "/owner-service-plans" || returnTo === "/owner-ucr") {
             router.replace("/(app)/dashboard");
             return;
           }

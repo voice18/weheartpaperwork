@@ -1282,6 +1282,9 @@ const trialEndLabel = (() => {
               onPress={() => router.push("/(app)/owner-managed" as any)} />
             <SettingsRow label="Review inbox"
               onPress={() => router.push("/(app)/owner-reviews" as any)} />
+            <SettingsRow label="UCR filing requests"
+              value="Review, quote, and complete one-time UCR filings"
+              onPress={() => router.push("/(app)/owner-ucr" as any)} />
           </View>
         </>}
 
@@ -1514,6 +1517,9 @@ const trialEndLabel = (() => {
           {Platform.OS === "web" && <SettingsRow label="Prepare a driver's DQ file"
             value="$99 once per driver · no change to your monthly plan"
             onPress={() => router.push("/(app)/dq-file-setup" as any)} />}
+          {Platform.OS === "web" && <SettingsRow label="File my UCR"
+            value="Request a one-time UCR filing review; see official and service fees separately"
+            onPress={() => router.push("/(app)/ucr-service" as any)} />}
           {Platform.OS === "web" && managedBilling?.servicePlanVersion !== 2 && <SettingsRow label="Optional account setup"
             value="A one-time $99 service · no monthly app charge"
             showDivider={false}

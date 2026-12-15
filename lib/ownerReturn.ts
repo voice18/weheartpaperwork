@@ -1,19 +1,19 @@
 const KEY = "whp_owner_return_after_login";
 
-export function rememberOwnerReturn(path: "/owner-managed" | "/owner-service-plans" = "/owner-managed"): void {
+export function rememberOwnerReturn(path: "/owner-managed" | "/owner-service-plans" | "/owner-ucr" = "/owner-managed"): void {
   if (typeof window === "undefined") return;
   try { window.sessionStorage.setItem(KEY, path); } catch { /* Browsing can still continue without session storage. */ }
 }
 
 export function hasOwnerReturn(): boolean {
   if (typeof window === "undefined") return false;
-  try { return ["1", "/owner-managed", "/owner-service-plans"].includes(window.sessionStorage.getItem(KEY) || ""); } catch { return false; }
+  try { return ["1", "/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(window.sessionStorage.getItem(KEY) || ""); } catch { return false; }
 }
 
-export function ownerReturnPath(): "/owner-managed" | "/owner-service-plans" {
+export function ownerReturnPath(): "/owner-managed" | "/owner-service-plans" | "/owner-ucr" {
   if (typeof window === "undefined") return "/owner-managed";
-  try { return window.sessionStorage.getItem(KEY) === "/owner-service-plans"
-    ? "/owner-service-plans" : "/owner-managed"; }
+  try { const path = window.sessionStorage.getItem(KEY); return path === "/owner-service-plans" || path === "/owner-ucr"
+    ? path : "/owner-managed"; }
   catch { return "/owner-managed"; }
 }
 

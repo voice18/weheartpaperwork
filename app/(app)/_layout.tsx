@@ -43,7 +43,7 @@ async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T> 
 export default function AppLayout() {
   const pathname = usePathname();
   const ownerWorkspace = Platform.OS === "web" &&
-    ["/owner-managed", "/owner-service-plans"].includes(pathname);
+    ["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(pathname);
 
   const [isAuthenticated, setIsAuthenticated] =
   useState(false);
@@ -193,13 +193,14 @@ export default function AppLayout() {
   if (!isAuthenticated) {
     if (Platform.OS === "web" && pathname === "/owner-managed") rememberOwnerReturn("/owner-managed");
     if (Platform.OS === "web" && pathname === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
-    router.replace(["/owner-managed", "/owner-service-plans"].includes(pathname)
+    if (Platform.OS === "web" && pathname === "/owner-ucr") rememberOwnerReturn("/owner-ucr");
+    router.replace(["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(pathname)
       ? { pathname: "/(auth)/login", params: { returnTo: pathname } }
       : "/(auth)/login");
     return;
   }
 
-  if (Platform.OS === "web" && ["/owner-managed", "/owner-service-plans"].includes(pathname)) return;
+  if (Platform.OS === "web" && ["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(pathname)) return;
 
   const hasAccess =
     hasBillingAccess(billing);

@@ -73,6 +73,10 @@ export default function PublicHeader() {
             </Pressable>
           </Link>
 
+          <Link href={"/ucr-filing" as any} asChild>
+            <Pressable><Text style={linkStyle("/ucr-filing")}>UCR Filing</Text></Pressable>
+          </Link>
+
           <Link href={"/fmcsa-updates" as any} asChild>
             <Pressable>
               <Text style={linkStyle("/fmcsa-updates")}>

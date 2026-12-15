@@ -70,6 +70,7 @@ const webPublicRoutes = [
   "/review",
   "/demo",
   "/join",
+  "/ucr-filing",
 ];
 
 const isPublicRoute =
@@ -140,6 +141,7 @@ const isAccountRoute =
   useEffect(() => {
     if (Platform.OS === "web" && pathname === "/owner-managed") rememberOwnerReturn("/owner-managed");
     if (Platform.OS === "web" && pathname === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
+    if (Platform.OS === "web" && pathname === "/owner-ucr") rememberOwnerReturn("/owner-ucr");
   }, [pathname]);
 
   useEffect(() => {
@@ -173,12 +175,13 @@ if (isPublicRoute) {
 
         if (currentPath === "/owner-managed") rememberOwnerReturn("/owner-managed");
         if (currentPath === "/owner-service-plans") rememberOwnerReturn("/owner-service-plans");
+        if (currentPath === "/owner-ucr") rememberOwnerReturn("/owner-ucr");
 
         if (currentPath === "/login") {
           return;
         }
 
-        router.replace(["/owner-managed", "/owner-service-plans"].includes(currentPath)
+        router.replace(["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath)
           ? { pathname: "/(auth)/login", params: { returnTo: currentPath } }
           : "/(auth)/login");
         return;
@@ -197,23 +200,23 @@ if (isPublicRoute) {
 
       // The owner workspace checks the ownerAdmin claim itself. It must remain
       // reachable even when this account has no customer subscription.
-      if (Platform.OS === "web" && (["/owner-managed", "/owner-service-plans"].includes(currentPath) || hasOwnerReturn())) {
+      if (Platform.OS === "web" && (["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath) || hasOwnerReturn())) {
         const destination = hasOwnerReturn() ? ownerReturnPath() : currentPath;
         void getIdTokenResult(user, true).then(token => {
           if (!effectActive || !componentMounted.current) return;
           clearOwnerReturn();
           appReady.current = true;
           if (token.claims.ownerAdmin === true) {
-            if (!["/owner-managed", "/owner-service-plans"].includes(currentPath))
-              router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : "/(app)/owner-managed") as any);
-          } else if (["/owner-managed", "/owner-service-plans"].includes(currentPath)) {
+            if (!["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath))
+              router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : destination === "/owner-ucr" ? "/(app)/owner-ucr" : "/(app)/owner-managed") as any);
+          } else if (["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath)) {
             router.replace("/(app)/dashboard");
           }
         }).catch(() => {
           if (!effectActive || !componentMounted.current) return;
           clearOwnerReturn();
           appReady.current = true;
-          if (["/owner-managed", "/owner-service-plans"].includes(currentPath))
+          if (["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath))
             router.replace("/(app)/dashboard");
         });
         return;
@@ -332,12 +335,12 @@ const carrierRef = doc(
               const destination = ownerReturnPath();
               clearOwnerReturn();
               if (window.location.pathname !== destination)
-                router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : "/(app)/owner-managed") as any);
+                router.replace((destination === "/owner-service-plans" ? "/(app)/owner-service-plans" : destination === "/owner-ucr" ? "/(app)/owner-ucr" : "/(app)/owner-managed") as any);
               return;
             }
 
             const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/managed-tracking" || currentPath === "/service-plan" || currentPath === "/service-onboarding" || ((currentPath === "/service-choice" || currentPath === "/company") && billing?.status === "free")) {
+            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/owner-ucr" || currentPath === "/ucr-service" || currentPath === "/managed-tracking" || currentPath === "/service-plan" || currentPath === "/service-onboarding" || ((currentPath === "/service-choice" || currentPath === "/company") && billing?.status === "free")) {
                return;
               }
 
