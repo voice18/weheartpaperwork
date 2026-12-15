@@ -22,7 +22,8 @@ const requiredOwner = (auth?: { uid: string; token: Record<string, unknown> }) =
 };
 const cleanDot = (value: unknown) => {
   const dot = String(value || "").replace(/^USDOT\s*/i, "").trim();
-  if (!/^\d{1,9}$/.test(dot)) throw new HttpsError("invalid-argument", "Enter a valid USDOT number.");
+  if (!/^\d{1,9}$/.test(dot) || Number(dot) === 0)
+    throw new HttpsError("invalid-argument", "Enter a valid USDOT number.");
   return dot;
 };
 const cleanYear = (value: unknown) => {
@@ -37,6 +38,8 @@ const cleanCarrier = (value: unknown) => {
 };
 const visibleOrder = (row: FirebaseFirestore.DocumentData | undefined) => row ? ({
   year: row.year, usdot: row.usdot, companyName: row.companyName, status: row.status,
+  entityType: row.entityType || "",
+  customerEntityType: row.customerEntityType || "", customerVehicleEstimate: row.customerVehicleEstimate ?? null,
   vehicleCount: row.vehicleCount ?? null, officialFeeCents: row.officialFeeCents ?? null,
   serviceFeeCents: row.serviceFeeCents ?? null, totalCents: row.totalCents ?? null,
   actionNeeded: row.actionNeeded || "", confirmationNumber: row.confirmationNumber || "",
@@ -55,6 +58,14 @@ export const requestUcrFiling = onCall(async request => {
   const carrierId = requiredUser(request.auth);
   const year = cleanYear(request.data?.year ?? 2027);
   const usdot = cleanDot(request.data?.usdot);
+  const customerEntityType = String(request.data?.entityType || "");
+  if (!["carrier", "broker_leasing", "not_sure"].includes(customerEntityType))
+    throw new HttpsError("invalid-argument", "Choose your company's UCR business type.");
+  const estimateInput = request.data?.vehicleEstimate;
+  const customerVehicleEstimate = estimateInput === "" || estimateInput === null || estimateInput === undefined
+    ? null : Number(estimateInput);
+  if (customerVehicleEstimate !== null && (!Number.isSafeInteger(customerVehicleEstimate) || customerVehicleEstimate < 0 || customerVehicleEstimate > 1000000))
+    throw new HttpsError("invalid-argument", "Enter a whole-number vehicle estimate or leave it blank.");
   const carrier = await db().collection("carriers").doc(carrierId).get();
   if (!carrier.exists) throw new HttpsError("failed-precondition", "Finish your company account first.");
   const ref = orderRef(carrierId, year);
@@ -64,7 +75,8 @@ export const requestUcrFiling = onCall(async request => {
       if (current.data()?.usdot !== usdot) throw new HttpsError("already-exists", "A UCR request for this year is already open. Contact us to correct its USDOT number.");
       return;
     }
-    tx.set(ref, { carrierId, year, usdot, companyName: String(carrier.data()?.companyName || "Company"),
+    tx.set(ref, { carrierId, year, usdot, customerEntityType, customerVehicleEstimate,
+      companyName: String(carrier.data()?.companyName || "Company"),
       contactEmail: request.auth?.token.email || "", status: "review", createdAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp() });
   });
@@ -90,12 +102,15 @@ export const reviewUcrOrder = onCall(async request => {
     throw new HttpsError("invalid-argument", "Choose a review outcome.");
   const rawCount = request.data?.vehicleCount;
   const vehicleCount = rawCount === "" || rawCount === null || rawCount === undefined ? NaN : Number(rawCount);
+  const entityType = String(request.data?.entityType || "");
   const verificationSource = String(request.data?.verificationSource || "").trim().slice(0, 300);
   const actionNeeded = String(request.data?.actionNeeded || "").trim().slice(0, 500);
   if (outcome !== "needs_information" && verificationSource.length < 8)
     throw new HttpsError("invalid-argument", "Record where you verified UCR eligibility and registration status.");
-  if (outcome === "quote" && (!Number.isSafeInteger(vehicleCount) || vehicleCount < 0))
+  if (outcome === "quote" && entityType !== "broker_leasing" && (!Number.isSafeInteger(vehicleCount) || vehicleCount < 0))
     throw new HttpsError("invalid-argument", "Enter the verified UCR vehicle count.");
+  if (outcome === "quote" && !["carrier", "broker_leasing"].includes(entityType))
+    throw new HttpsError("invalid-argument", "Choose the verified UCR entity type.");
   if (outcome === "needs_information" && !actionNeeded)
     throw new HttpsError("invalid-argument", "Say exactly what the customer needs to provide.");
   await db().runTransaction(async tx => {
@@ -105,9 +120,11 @@ export const reviewUcrOrder = onCall(async request => {
       throw new HttpsError("failed-precondition", "This request cannot be reviewed at its current stage.");
     if (row.checkoutSessionId)
       throw new HttpsError("failed-precondition", "Checkout has opened for this quote. Contact the customer before changing it.");
-    const fee = outcome === "quote" ? ucrOfficialFeeCents(year, vehicleCount) : null;
+    const verifiedCount = entityType === "broker_leasing" ? 0 : vehicleCount;
+    const fee = outcome === "quote" ? ucrOfficialFeeCents(year, verifiedCount, entityType as "carrier" | "broker_leasing") : null;
     tx.update(ref, { status: outcome === "quote" ? "quoted" : outcome,
-      vehicleCount: outcome === "quote" ? vehicleCount : null,
+      vehicleCount: outcome === "quote" ? verifiedCount : null,
+      entityType: outcome === "quote" ? entityType : null,
       officialFeeCents: outcome === "quote" ? fee : null,
       serviceFeeCents: outcome === "quote" ? SERVICE_CENTS : null,
       totalCents: outcome === "quote" ? Number(fee) + SERVICE_CENTS : null,
@@ -150,7 +167,7 @@ export const createUcrCheckout = onCall({ secrets: [stripeKey] }, async request 
     client_reference_id: ref.id, metadata: { serviceKind: "ucr_filing", carrierId, year: String(year), usdot: row.usdot },
     line_items: [
       { quantity: 1, price_data: { currency: "usd", unit_amount: row.officialFeeCents,
-        product_data: { name: `${year} UCR registration fee` } } },
+        product_data: { name: `${year} official UCR fee · paid by WHP when filed` } } },
       { quantity: 1, price_data: { currency: "usd", unit_amount: row.serviceFeeCents,
         product_data: { name: "We Heart Paperwork filing service" } } },
     ],

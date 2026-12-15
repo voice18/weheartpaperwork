@@ -8,6 +8,7 @@ import { auth, isStaging, servicePlansV2Enabled } from "../../lib/firebase";
 import AppStoreLink from "../../components/public/AppStoreLink";
 import { savePendingReferralCode } from "../../lib/referrals";
 import { clearOwnerReturn, hasOwnerReturn, ownerReturnPath, rememberOwnerReturn } from "../../lib/ownerReturn";
+import { rememberUcrAfterSignup } from "../../lib/afterSignup";
 
 type AuthMode = "login" | "create";
 
@@ -78,6 +79,7 @@ export default function Login() {
       setMessage(mode === "create" ? "Creating your account…" : "Signing you in…");
       if (isWeb && mode === "create") {
         await createUserWithEmailAndPassword(auth, cleanedEmail, password);
+        if (returnTo === "/ucr-service") rememberUcrAfterSignup();
         router.replace("/(onboarding)/company");
       } else {
         if (isWeb && returnTo === "/owner-managed") rememberOwnerReturn("/owner-managed");

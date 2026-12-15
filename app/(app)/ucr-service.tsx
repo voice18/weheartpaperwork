@@ -6,6 +6,8 @@ import { functions } from "../../lib/firebase";
 import { SUPPORT_EMAIL } from "../../lib/contact";
 
 type Order = { year: number; usdot: string; companyName: string; status: string;
+  entityType: string;
+  customerEntityType: string; customerVehicleEstimate: number | null;
   vehicleCount: number | null; officialFeeCents: number | null; serviceFeeCents: number | null;
   totalCents: number | null; actionNeeded: string; confirmationNumber: string; receiptUrl: string };
 const money = (cents: number | null) => cents === null ? "—" : `$${(cents / 100).toFixed(2)}`;
@@ -16,6 +18,8 @@ export default function UcrService() {
   const params = useLocalSearchParams<{ checkout?: string }>();
   const [order, setOrder] = useState<Order | null>(null);
   const [dot, setDot] = useState("");
+  const [entityType, setEntityType] = useState<"carrier" | "broker_leasing" | "not_sure" | "">("");
+  const [vehicleEstimate, setVehicleEstimate] = useState("");
   const [signer, setSigner] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [working, setWorking] = useState(false);
@@ -34,7 +38,8 @@ export default function UcrService() {
   const submit = async () => {
     setWorking(true); setError(""); setNotice("");
     try {
-      const result = await httpsCallable<{ year: number; usdot: string }, { order: Order }>(functions, "requestUcrFiling")({ year: 2027, usdot: dot });
+      const result = await httpsCallable<{ year: number; usdot: string; entityType: string; vehicleEstimate: string }, { order: Order }>(functions, "requestUcrFiling")({
+        year: 2027, usdot: dot, entityType, vehicleEstimate });
       setOrder(result.data.order);
       setNotice("Request saved. We will verify the carrier, registration status, and official fee before showing a payment quote.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save your request."); }
@@ -56,8 +61,20 @@ export default function UcrService() {
       <Pressable onPress={() => router.replace("/(app)/dashboard")}><Text style={styles.link}>‹ Dashboard</Text></Pressable>
       <Text style={styles.title}>File my 2027 UCR</Text>
       <Text style={styles.body}>Give us your USDOT number. We check whether you need to register, whether 2027 is already filed, and the official fee. You approve the exact price before payment. After payment, we file manually and give you the confirmation.</Text>
+      <Text style={styles.disclosure}>{disclosure}</Text>
       <Text style={styles.label}>USDOT number</Text>
       <TextInput accessibilityLabel="USDOT number" keyboardType="number-pad" style={styles.input} value={dot} onChangeText={setDot} editable={!order && !working} placeholder="Numbers only" />
+      {!order && <>
+        <Text style={styles.label}>What kind of company is this?</Text>
+        {([ ["carrier", "Carrier or freight forwarder operating vehicles"], ["broker_leasing", "Broker or leasing company"], ["not_sure", "Not sure"] ] as const).map(([value, label]) =>
+          <Pressable key={value} onPress={() => setEntityType(value)}><Text style={styles.body}>{entityType === value ? "◉" : "○"} {label}</Text></Pressable>)}
+        {entityType === "carrier" && <>
+          <Text style={styles.label}>How many UCR-counted power units? (optional)</Text>
+          <TextInput accessibilityLabel="Estimated UCR vehicle count" keyboardType="number-pad" style={styles.input}
+            value={vehicleEstimate} onChangeText={setVehicleEstimate} placeholder="Leave blank if unsure" />
+          <Text style={styles.body}>Do not include trailers. We will verify the count used by UCR before quoting.</Text>
+        </>}
+      </>}
       {!order && <Pressable style={styles.button} disabled={working} onPress={() => void submit()}><Text style={styles.buttonText}>{working ? "Saving…" : "Request UCR review"}</Text></Pressable>}
       {order && <View style={styles.status}>
         <Text style={styles.label}>2027 request · {order.companyName}</Text>
@@ -71,10 +88,11 @@ export default function UcrService() {
         {status === "already_registered" && <Text style={styles.body}>Our review found 2027 registration already recorded. No payment is needed here. Contact us if this looks wrong.</Text>}
         {status === "not_required" && <Text style={styles.body}>Our review found this company does not need this UCR filing. No payment is needed here. Contact us if this looks wrong.</Text>}
         {status === "quoted" && <>
-          <Text style={styles.body}>Verified vehicle bracket: {order.vehicleCount} vehicles. Review the separate fees before you authorize us to file.</Text>
+          <Text style={styles.body}>{order.entityType === "broker_leasing" ? "Verified broker or leasing-company fee." : `Verified vehicle bracket: ${order.vehicleCount} vehicles.`} Review the separate fees before you authorize us to file.</Text>
           <Text style={styles.label}>Official 2027 UCR fee: {money(order.officialFeeCents)}</Text>
           <Text style={styles.label}>WHP filing service: {money(order.serviceFeeCents)}</Text>
           <Text style={styles.label}>Total one-time payment: {money(order.totalCents)}</Text>
+          <Pressable onPress={() => void Linking.openURL("https://plan.ucr.gov/fee-brackets/")}><Text style={styles.link}>Check the official 2027 UCR fee schedule</Text></Pressable>
           <Text style={styles.body}>The official fee is paid to UCR when we submit your registration. If the verified filing details differ, we will contact you before filing.</Text>
           <Text style={styles.label}>Your name and authority to file</Text>
           <TextInput accessibilityLabel="Name of authorized signer" style={styles.input} value={signer} onChangeText={setSigner} placeholder="Full name" />
@@ -104,7 +122,6 @@ export default function UcrService() {
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {order && <Pressable disabled={working} onPress={() => void refresh()}><Text style={styles.link}>{working ? "Refreshing…" : "Refresh request status"}</Text></Pressable>}
       <Text style={styles.body}>Questions or a correction? Email {SUPPORT_EMAIL}.</Text>
-      <Text style={styles.disclosure}>{disclosure}</Text>
       <Pressable onPress={() => void Linking.openURL("https://www.ucr.gov/")}><Text style={styles.link}>Register directly at the official UCR site</Text></Pressable>
     </View>
   </ScrollView>;

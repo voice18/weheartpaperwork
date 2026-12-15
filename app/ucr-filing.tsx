@@ -16,6 +16,7 @@ export default function UcrFiling() {
     <ScrollView style={styles.page}><PublicHeader /><View style={styles.main}>
       <Text style={styles.title}>We can file your UCR</Text>
       <Text style={styles.body}>Enter your USDOT number. We check whether your company needs 2027 UCR, whether it is already registered, and the right fee bracket. You see the exact official fee and our filing charge before paying.</Text>
+      <Text style={styles.disclosure}>This website is not affiliated with the Unified Carrier Registration Plan. This website is operated by a private company that provides a private registration service for an additional fee. You are not required to use this site to register with the UCR Plan. You may register directly with the UCR Plan at www.ucr.gov.</Text>
       <View style={styles.card}>
         <Text style={styles.heading}>How it works</Text>
         <Text style={styles.body}>1. Request a review. No payment yet.</Text>
@@ -24,10 +25,9 @@ export default function UcrFiling() {
         <Link href={signedIn ? "/(app)/ucr-service" as any : { pathname: "/(auth)/login", params: { returnTo: "/ucr-service" } }} asChild>
           <Pressable style={styles.button}><Text style={styles.buttonText}>{signedIn ? "Open my UCR request" : "Sign in to request a review"}</Text></Pressable>
         </Link>
-        {!signedIn && <Link href={{ pathname: "/(auth)/login", params: { mode: "create" } }} asChild><Pressable><Text style={styles.link}>New here? Create a free account</Text></Pressable></Link>}
-        <Text style={styles.small}>After creating your free account, open Settings → File my UCR. Existing Managed Support includes UCR deadline tracking and follow-up; filing is a separate one-time service.</Text>
+        {!signedIn && <Link href={{ pathname: "/(auth)/login", params: { mode: "create", returnTo: "/ucr-service" } }} asChild><Pressable><Text style={styles.link}>New here? Create a free account</Text></Pressable></Link>}
+        <Text style={styles.small}>Creating a free account returns you to the UCR request after company setup. Existing Managed Support includes UCR deadline tracking and follow-up; filing is a separate one-time service.</Text>
       </View>
-      <Text style={styles.disclosure}>This website is not affiliated with the Unified Carrier Registration Plan. This website is operated by a private company that provides a private registration service for an additional fee. You are not required to use this site to register with the UCR Plan. You may register directly with the UCR Plan at www.ucr.gov.</Text>
       <Pressable onPress={() => void Linking.openURL("https://www.ucr.gov/")}><Text style={styles.link}>Go to the official UCR registration site</Text></Pressable>
     </View><PublicFooter /></ScrollView>
   </>;

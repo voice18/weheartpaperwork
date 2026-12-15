@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "expo-router";
 import { httpsCallable } from "firebase/functions";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { auth, functions } from "../../lib/firebase";
 
 type Order = { id: string; carrierId: string; year: number; usdot: string; companyName: string;
+  customerEntityType: string; customerVehicleEstimate: number | null;
   contactEmail: string; status: string; vehicleCount: number | null; officialFeeCents: number | null;
   serviceFeeCents: number | null; totalCents: number | null; actionNeeded: string;
   confirmationNumber: string; receiptUrl: string };
@@ -13,6 +14,7 @@ export default function OwnerUcr() {
   const router = useRouter();
   const [orders, setOrders] = useState<Order[]>([]);
   const [count, setCount] = useState<Record<string, string>>({});
+  const [entityType, setEntityType] = useState<Record<string, "carrier" | "broker_leasing">>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [source, setSource] = useState<Record<string, string>>({});
   const [confirmation, setConfirmation] = useState<Record<string, string>>({});
@@ -35,7 +37,7 @@ export default function OwnerUcr() {
     try {
       await httpsCallable(functions, "reviewUcrOrder")({ carrierId: row.carrierId, year: row.year,
         outcome, vehicleCount: count[row.id] ?? (row.vehicleCount === null ? "" : String(row.vehicleCount)),
-        actionNeeded: notes[row.id] || "", verificationSource: source[row.id] || "" });
+        entityType: entityType[row.id] || "", actionNeeded: notes[row.id] || "", verificationSource: source[row.id] || "" });
       await load(); setMessage(`${row.companyName}: review saved.`);
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : "Could not save the review."); }
     finally { setBusy(""); }
@@ -78,6 +80,7 @@ export default function OwnerUcr() {
     {orders.map(row => <View style={styles.card} key={row.id}>
       <Text style={styles.heading}>{row.companyName} · {row.year}</Text>
       <Text style={styles.body}>USDOT {row.usdot} · {row.contactEmail}</Text>
+      <Text style={styles.body}>Customer said: {row.customerEntityType.replace(/_/g, " ") || "not provided"} · {row.customerVehicleEstimate === null ? "vehicle count unknown" : `${row.customerVehicleEstimate} power units estimated`}. Verify before quoting.</Text>
       <Text style={styles.body}>Status: {row.status.replace(/_/g, " ")}</Text>
       {row.status === "payment_issue" && <Text style={styles.body}>Payment changed or was partly refunded. Pause filing and resolve billing with the customer.</Text>}
       {row.status === "refunded" && <>
@@ -86,9 +89,19 @@ export default function OwnerUcr() {
       </>}
       {["review", "needs_information", "quoted", "already_registered", "not_required"].includes(row.status) && <>
         <Text style={styles.body}>Check eligibility, existing registration, carrier identity and UCR vehicle bracket in the official portal. Do not quote a company already registered for this year.</Text>
-        <Text style={styles.label}>Verified vehicle count</Text>
-        <TextInput keyboardType="number-pad" style={styles.input} value={count[row.id] ?? (row.vehicleCount === null ? "" : String(row.vehicleCount))}
-          onChangeText={value => setCount({ ...count, [row.id]: value })} placeholder="0, 1, 2…" />
+        <Pressable onPress={() => void Linking.openURL("https://permitting.ucr.gov/")}><Text style={styles.link}>Open UCR Permitting Site ›</Text></Pressable>
+        <Text style={styles.label}>Verified UCR entity type</Text>
+        <Pressable onPress={() => setEntityType({ ...entityType, [row.id]: "carrier" })}>
+          <Text style={styles.body}>{entityType[row.id] === "carrier" ? "◉" : "○"} Carrier or freight forwarder operating vehicles</Text>
+        </Pressable>
+        <Pressable onPress={() => setEntityType({ ...entityType, [row.id]: "broker_leasing" })}>
+          <Text style={styles.body}>{entityType[row.id] === "broker_leasing" ? "◉" : "○"} Broker or leasing company</Text>
+        </Pressable>
+        {entityType[row.id] !== "broker_leasing" && <>
+          <Text style={styles.label}>Verified UCR power-unit count</Text>
+          <TextInput keyboardType="number-pad" style={styles.input} value={count[row.id] ?? (row.vehicleCount === null ? "" : String(row.vehicleCount))}
+            onChangeText={value => setCount({ ...count, [row.id]: value })} placeholder="0, 1, 2…" />
+        </>}
         <Text style={styles.label}>One detail needed from customer</Text>
         <TextInput style={styles.input} value={notes[row.id] || ""} onChangeText={value => setNotes({ ...notes, [row.id]: value })}
           placeholder="Use only for Needs information" />
