@@ -181,7 +181,7 @@ if (isPublicRoute) {
           return;
         }
 
-        router.replace(["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath)
+        router.replace(["/owner-managed", "/owner-service-plans", "/owner-ucr", "/dq-file-setup"].includes(currentPath)
           ? { pathname: "/(auth)/login", params: { returnTo: currentPath } }
           : "/(auth)/login");
         return;
@@ -340,7 +340,7 @@ const carrierRef = doc(
             }
 
             const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/owner-ucr" || currentPath === "/managed-tracking" || currentPath === "/service-plan" || currentPath === "/service-onboarding" || ((currentPath === "/service-choice" || currentPath === "/company") && billing?.status === "free")) {
+            if (currentPath === "/settings" || currentPath === "/review" || currentPath === "/feedback" || currentPath === "/owner-reviews" || currentPath === "/owner-managed" || currentPath === "/owner-service-plans" || currentPath === "/owner-ucr" || currentPath === "/dq-file-setup" || currentPath === "/managed-tracking" || currentPath === "/service-plan" || currentPath === "/service-onboarding" || ((currentPath === "/service-choice" || currentPath === "/company") && billing?.status === "free")) {
                return;
               }
 

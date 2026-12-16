@@ -31,7 +31,8 @@ export default function Login() {
   const referralCode = firstParam(params.ref);
   const requestedReturnTo = firstParam(params.returnTo);
   const returnTo = requestedReturnTo === "/review" || requestedReturnTo === "/owner-managed" ||
-    requestedReturnTo === "/owner-service-plans" || requestedReturnTo === "/owner-ucr"
+    requestedReturnTo === "/owner-service-plans" || requestedReturnTo === "/owner-ucr" ||
+    requestedReturnTo === "/dq-file-setup"
     ? requestedReturnTo : isWeb && hasOwnerReturn() ? ownerReturnPath() : null;
   const requestedMode: AuthMode = isWeb && firstParam(params.mode) === "create" ? "create" : "login";
   const [mode, setMode] = useState<AuthMode>(requestedMode);

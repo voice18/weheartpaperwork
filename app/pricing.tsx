@@ -2,6 +2,7 @@ import AppStoreLink from "../components/public/AppStoreLink";
 import { useState } from "react";
 import { Link } from "expo-router";
 import PublicHeader from "../components/public/PublicHeader";
+import StaticToolLink from "../components/public/StaticToolLink";
 import Head from "expo-router/head";
 import {
   Pressable,
@@ -53,7 +54,14 @@ export default function PricingPage() {
           <Text style={{ fontSize: 16, fontWeight: "700" }}>0–1 driver $48 · 2–3 $69 · 4–6 $99 · 7–10 $130 per month</Text>
         </View>
         <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>11 or more drivers: written custom quote. Your active driver count sets the paid tier; trucks and trailers do not add charges. Crossing a tier changes the next monthly bill, with no midcycle charge. We will notify you of the change. Your company completes filings and inspections and pays outside fees.</Text>
-        <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>One-time account setup: $99 for Assisted or Managed; optional for Free. Paid only once per company. Driver qualification file preparation: $99 per file when separately quoted. These prices cover our work, not outside records or filing fees. MVRs, medical exams or verification, and other third-party services may cost extra. We explain outside costs before you order them. You see and accept our exact total before checkout. End paid help at the end of a paid period and keep the Free app and records.</Text>
+        <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>One-time account setup: $99 for Assisted or Managed; optional for Free. Paid only once per company. These prices cover our work, not outside records or filing fees. We explain outside costs before you order them. You see and accept our exact total before checkout. End paid help at the end of a paid period and keep the Free app and records.</Text>
+        <View style={{ backgroundColor: "white", borderRadius: 14, padding: 20, gap: 8 }}>
+          <Text style={{ fontSize: 23, fontWeight: "800", color: "#27500A" }}>Driver qualification file preparation · $99 per driver</Text>
+          <Text style={{ fontSize: 16, color: "#55554F" }}>A separate, one-time service for a driver on your dashboard. We contact you about the records needed and prepare the file. MVRs, medical exams or verification, and other outside records may cost extra; we explain those costs before you order them. Your monthly plan does not change.</Text>
+          <Link href={"/dq-file-setup" as any} style={{ color: "#27500A", fontSize: 17, fontWeight: "800" }}>Sign in and choose a driver ›</Link>
+          <Link href={{ pathname: "/(auth)/login", params: { mode: "create" } }} style={{ color: "#27500A", fontSize: 16, fontWeight: "700" }}>New here? Create a free account first ›</Link>
+          <StaticToolLink href={"/tools/driver-qualification-file/"}><Text style={{ color: "#27500A", fontSize: 16, fontWeight: "700" }}>Or use the free DQ file builder ›</Text></StaticToolLink>
+        </View>
         <View style={{ backgroundColor: "white", borderRadius: 14, padding: 20, gap: 8 }}>
           <Text style={{ fontSize: 23, fontWeight: "800", color: "#27500A" }}>FMCSA Motus access help · $49 once</Text>
           <Text style={{ fontSize: 16, color: "#55554F" }}>Guidance when the company official cannot sign in or claim an existing USDOT number. The official account itself is free. This separate service needs no app subscription. Full $49 money-back guarantee.</Text>
