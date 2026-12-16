@@ -41,11 +41,12 @@ export default function MotusSetupPage() {
   };
   return <>
     <Head>
-      <title>FMCSA Motus Login and USDOT Claim Help · $49 | We Heart Paperwork</title>
-      <meta name="description" content="Locked out of FMCSA Motus or unable to link your USDOT number? Get guided login and USDOT claim help for $49 with a full money-back guarantee. The official Motus account is free." />
+      <title>Motus USDOT Number Not Showing? Claim Help | We Heart Paperwork</title>
+      <meta name="description" content="Can't claim your USDOT number in FMCSA Motus? Check the company official's Login.gov email and the official claim steps. Get personal Motus access help for $49." />
       <link rel="canonical" href="https://weheartpaperwork.com/motus-setup" />
-      <meta property="og:title" content="FMCSA Motus Login and USDOT Claim Help · $49 | We Heart Paperwork" />
-      <meta property="og:description" content="Guided help with Motus access and claiming an existing USDOT number. The official account is free; you control your Login.gov credentials and identity verification." />
+      <meta property="og:title" content="USDOT Number Not Showing in Motus? Login and Claim Help" />
+      <meta property="og:description" content="Check the official Motus claim steps or get personal help for $49. Your Motus account itself is free." />
+      <meta property="og:url" content="https://weheartpaperwork.com/motus-setup" />
     </Head>
     <ScrollView style={styles.page}><PublicHeader /><View style={styles.main}>
       {params.checkout === "returned" && <View style={styles.card}>
@@ -69,6 +70,14 @@ export default function MotusSetupPage() {
       <Pressable onPress={() => void Linking.openURL("https://motus.dot.gov/")}><Text style={styles.link}>Go directly to the official free Motus site ›</Text></Pressable>
       <Pressable onPress={() => void Linking.openURL("https://www.fmcsa.dot.gov/registration/move-motus")}><Text style={styles.link}>Read FMCSA’s Motus account instructions ›</Text></Pressable>
       <View style={styles.card}>
+        <Text style={styles.heading}>USDOT number not showing in Motus?</Text>
+        <Text style={styles.body}>1. Have the company official sign in with the same Login.gov email used for that role in the FMCSA Portal. FMCSA says this is needed to claim an existing USDOT number.</Text>
+        <Text style={styles.body}>2. Complete Motus identity verification yourself. Then look for the option to claim the existing company record and review its information.</Text>
+        <Text style={styles.body}>3. If the USDOT number or claim prompt still does not appear, contact FMCSA through Motus. Only FMCSA can resolve an account or record that its system does not present.</Text>
+        <Pressable onPress={() => void Linking.openURL("https://www.fmcsa.dot.gov/sites/fmcsa.dot.gov/files/2026-05/Motus%20How%20to%20Claim%20USDOT%20Number%20Job%20Aid.pdf")}><Text style={styles.link}>FMCSA’s USDOT claim guide ›</Text></Pressable>
+        <Pressable onPress={() => void Linking.openURL("https://motus.dot.gov/contact-fmcsa")}><Text style={styles.link}>Contact FMCSA about a missing claim ›</Text></Pressable>
+      </View>
+      <View style={styles.card}>
         <Text style={styles.heading}>Request Motus access help · $49 once</Text>
         <Text style={styles.body}>We’ll use these details to contact you after payment. You do not need a We Heart Paperwork app account.</Text>
         <TextInput style={styles.input} placeholder="Company name" value={companyName} onChangeText={setCompanyName} autoComplete="organization" />
@@ -89,6 +98,7 @@ export default function MotusSetupPage() {
         <Text style={styles.question}>Is a Motus account free?</Text><Text style={styles.body}>Yes. FMCSA provides the official account free. Our optional $49 charge is for personal setup guidance.</Text>
         <Text style={styles.question}>Can you do Login.gov verification for me?</Text><Text style={styles.body}>No. You complete that step yourself and keep your credentials. We can explain the steps while you work through them.</Text>
         <Text style={styles.question}>I already have a USDOT number. Can you help?</Text><Text style={styles.body}>Yes. We can help identify why the company official cannot claim it and guide the official through the Motus process. FMCSA determines whether the claim succeeds.</Text>
+        <Text style={styles.question}>What if my Login.gov email is different from the FMCSA Portal company official’s email?</Text><Text style={styles.body}>FMCSA says the company official should use the same email to claim an existing USDOT number. Check that first. If it cannot be corrected from your account, contact FMCSA for the next step.</Text>
       </View>
       </>}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
