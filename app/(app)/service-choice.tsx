@@ -5,7 +5,6 @@ import { httpsCallable } from "firebase/functions";
 import { signOut } from "firebase/auth";
 import { auth, functions, servicePlansV2Enabled } from "../../lib/firebase";
 import { clearOwnerReturn } from "../../lib/ownerReturn";
-import { consumeUcrAfterSignup } from "../../lib/afterSignup";
 import { useManagedSupportAvailability } from "../../lib/useManagedSupportAvailability";
 
 /** First account choice: free tracking or one paid-help checkout. */
@@ -32,7 +31,7 @@ export default function ServiceChoice() {
     try {
       if (servicePlansV2Enabled) {
         await httpsCallable(functions, "activateFreeTracking")({});
-        router.replace(consumeUcrAfterSignup() ? "/ucr-service" as any : "/(app)/dashboard");
+        router.replace("/(app)/dashboard");
       } else {
         const current = await httpsCallable<Record<string, never>, { quote: { status?: string; signupQuote?: boolean } | null }>(
           functions, "getManagedServiceQuote")({});
@@ -49,7 +48,6 @@ export default function ServiceChoice() {
     setWorking(true); setError("");
     try {
       await httpsCallable(functions, "activateFreeTracking")({});
-      consumeUcrAfterSignup();
       router.replace({ pathname: "/(app)/service-plan" as any, params: { plan, from: "choice" } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not open the plan choice. Please try again.");
@@ -60,7 +58,6 @@ export default function ServiceChoice() {
     setWorking(true); setError("");
     try {
       await httpsCallable(functions, "activateFreeTracking")({});
-      consumeUcrAfterSignup();
       router.replace({ pathname: "/(app)/service-plan" as any, params: { setup: "offer", from: "choice" } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not open account setup. Please try again.");

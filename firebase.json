@@ -11,6 +11,8 @@
     }
   ],
   "redirects": [
+    { "source": "/ucr-filing", "destination": "/compliance/ucr-registration", "type": 301 },
+    { "source": "/ucr-service", "destination": "/compliance/ucr-registration", "type": 301 },
     { "source": "/tools/mcs-150-due-date-calculator/", "destination": "/tools/mcs-150-due-date-calculator", "type": 301 }
   ],
   "ignore": [

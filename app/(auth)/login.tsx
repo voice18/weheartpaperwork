@@ -8,7 +8,6 @@ import { auth, isStaging, servicePlansV2Enabled } from "../../lib/firebase";
 import AppStoreLink from "../../components/public/AppStoreLink";
 import { savePendingReferralCode } from "../../lib/referrals";
 import { clearOwnerReturn, hasOwnerReturn, ownerReturnPath, rememberOwnerReturn } from "../../lib/ownerReturn";
-import { rememberUcrAfterSignup } from "../../lib/afterSignup";
 
 type AuthMode = "login" | "create";
 
@@ -32,7 +31,7 @@ export default function Login() {
   const referralCode = firstParam(params.ref);
   const requestedReturnTo = firstParam(params.returnTo);
   const returnTo = requestedReturnTo === "/review" || requestedReturnTo === "/owner-managed" ||
-    requestedReturnTo === "/owner-service-plans" || requestedReturnTo === "/owner-ucr" || requestedReturnTo === "/ucr-service"
+    requestedReturnTo === "/owner-service-plans" || requestedReturnTo === "/owner-ucr"
     ? requestedReturnTo : isWeb && hasOwnerReturn() ? ownerReturnPath() : null;
   const requestedMode: AuthMode = isWeb && firstParam(params.mode) === "create" ? "create" : "login";
   const [mode, setMode] = useState<AuthMode>(requestedMode);
@@ -79,7 +78,6 @@ export default function Login() {
       setMessage(mode === "create" ? "Creating your account…" : "Signing you in…");
       if (isWeb && mode === "create") {
         await createUserWithEmailAndPassword(auth, cleanedEmail, password);
-        if (returnTo === "/ucr-service") rememberUcrAfterSignup();
         router.replace("/(onboarding)/company");
       } else {
         if (isWeb && returnTo === "/owner-managed") rememberOwnerReturn("/owner-managed");

@@ -20,6 +20,9 @@ const requiredOwner = (auth?: { uid: string; token: Record<string, unknown> }) =
   if (!auth || auth.token.ownerAdmin !== true) throw new HttpsError("permission-denied", "Owner access is required.");
   return auth.uid;
 };
+function rejectUnavailableUcrService(): void {
+  throw new HttpsError("failed-precondition", "We Heart Paperwork is not accepting UCR filing requests or payments. Register directly through the official UCR site.");
+}
 const cleanDot = (value: unknown) => {
   const dot = String(value || "").replace(/^USDOT\s*/i, "").trim();
   if (!/^\d{1,9}$/.test(dot) || Number(dot) === 0)
@@ -55,6 +58,7 @@ export const getUcrOrder = onCall(async request => {
 });
 
 export const requestUcrFiling = onCall(async request => {
+  rejectUnavailableUcrService();
   const carrierId = requiredUser(request.auth);
   const year = cleanYear(request.data?.year ?? 2027);
   const usdot = cleanDot(request.data?.usdot);
@@ -137,6 +141,7 @@ export const reviewUcrOrder = onCall(async request => {
 });
 
 export const createUcrCheckout = onCall({ secrets: [stripeKey] }, async request => {
+  rejectUnavailableUcrService();
   const carrierId = requiredUser(request.auth);
   const year = cleanYear(request.data?.year);
   // Keep live filing checkout closed until WHP's provider account and filing workflow are confirmed.
