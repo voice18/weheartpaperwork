@@ -54,6 +54,11 @@ export default function PricingPage() {
         </View>
         <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>11 or more drivers: written custom quote. Your active driver count sets the paid tier; trucks and trailers do not add charges. Crossing a tier changes the next monthly bill, with no midcycle charge. We will notify you of the change. Your company completes filings and inspections and pays outside fees.</Text>
         <Text style={{ fontSize: 16, lineHeight: 25, color: "#55554F" }}>One-time account setup: $99 for Assisted or Managed; optional for Free. Paid only once per company. Driver qualification file preparation: $99 per file when separately quoted. These prices cover our work, not outside records or filing fees. MVRs, medical exams or verification, and other third-party services may cost extra. We explain outside costs before you order them. You see and accept our exact total before checkout. End paid help at the end of a paid period and keep the Free app and records.</Text>
+        <View style={{ backgroundColor: "white", borderRadius: 14, padding: 20, gap: 8 }}>
+          <Text style={{ fontSize: 23, fontWeight: "800", color: "#27500A" }}>FMCSA Motus access help · $49 once</Text>
+          <Text style={{ fontSize: 16, color: "#55554F" }}>Guidance when the company official cannot sign in or claim an existing USDOT number. The official account itself is free. This separate service needs no app subscription. Full $49 money-back guarantee.</Text>
+          <Link href={"/motus-setup" as any} style={{ color: "#27500A", fontSize: 17, fontWeight: "800" }}>See what is included ›</Link>
+        </View>
         <Link href={{ pathname: "/(auth)/login", params: { mode: "create" } }} style={{ color: "#27500A", fontSize: 19, fontWeight: "800" }}>Create your account ›</Link>
       </View>
     </ScrollView>

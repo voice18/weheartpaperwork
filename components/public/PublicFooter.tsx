@@ -130,6 +130,10 @@ export default function PublicFooter() {
             </Pressable>
           </Link>
 
+          <Link href={"/motus-setup" as any} asChild>
+            <Pressable><Text style={styles.footerLink}>FMCSA Motus Login Help</Text></Pressable>
+          </Link>
+
           <Link href="/about" asChild>
             <Pressable>
               <Text style={styles.footerLink}>About</Text>

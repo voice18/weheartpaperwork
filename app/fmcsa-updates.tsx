@@ -40,6 +40,7 @@ export default function FmcsaUpdatesPage() {
         }
       ]}
       links={[
+        { label: "Optional $49 Motus login and USDOT claim help", href: "/motus-setup" },
         { label: "FMCSA Portal and Motus guide", href: "/compliance/fmcsa-portal-motus" },
         { label: "MCS-150 guide", href: "/compliance/mcs-150-biennial-update" },
         { label: "All compliance guides", href: "/compliance" }

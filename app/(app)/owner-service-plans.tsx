@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import MotusSetupQueue from "../../components/owner/MotusSetupQueue";
 import { useRouter } from "expo-router";
 import { httpsCallable } from "firebase/functions";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -395,6 +396,7 @@ export default function OwnerServicePlansPage() {
     <View style={styles.wrap}>
       <Pressable onPress={() => router.replace("/(app)/owner-managed" as any)}><Text style={styles.link}>‹ Service work queue</Text></Pressable>
       <Pressable onPress={() => router.push("/(app)/owner-ucr" as any)}><Text style={styles.link}>Open one-time UCR filing requests ›</Text></Pressable>
+      <MotusSetupQueue />
       <Text style={styles.title}>Assisted and Managed plans</Text>
       <Text style={styles.body}>The published driver tiers create standard quotes automatically. Review the customer’s listed drivers and contact details. Accounts above ten drivers wait here for your custom monthly price; coverage starts only after payment and setup review.</Text>
       <Pressable style={styles.secondary} disabled={loading || setupLoading}

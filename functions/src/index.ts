@@ -28,6 +28,7 @@ import { blocksAppOnlyCheckoutForManagedSignup, handleManagedCheckout, managedIt
 import { quoteUsesCurrentManagedRates } from "./managedPricing";
 import { handleDqFileV2Checkout, handleFreeSetupV2Checkout, handleServicePlanV2Checkout, reconcileSetupRefundV2FromCharge, syncServicePlanV2Subscription } from "./servicePlansV2";
 import { handleUcrCheckout, reconcileUcrRefund } from "./ucrService";
+import { handleMotusSetupCheckout, reconcileMotusSetupRefund } from "./motusSetup";
 import { managedIntake } from "./managedIntake";
 import { managedRoster } from "./managedRoster";
 import { requireManagedSupportAvailable } from "./managedRollout";
@@ -2963,6 +2964,11 @@ if (eventClaimed === "busy") {
         const session =
           event.data.object as Stripe.Checkout.Session;
 
+        if (session.metadata?.serviceKind === "motus_setup") {
+          await handleMotusSetupCheckout(session);
+          break;
+        }
+
         if (session.metadata?.serviceKind === "ucr_filing") {
           await handleUcrCheckout(session);
           break;
@@ -3154,6 +3160,7 @@ if (eventClaimed === "busy") {
       case "charge.refunded": {
         const charge = event.data.object as Stripe.Charge;
         await reconcileUcrRefund(charge);
+        await reconcileMotusSetupRefund(charge);
         await reconcileReferralCharge(db, stripe, event.id, charge.id,
           [stripeCompanyPriceId.value(), stripeDriverPriceId.value()]);
         await reconcileSetupRefundV2FromCharge(stripe, charge.id);
@@ -3179,6 +3186,7 @@ if (eventClaimed === "busy") {
         const chargeId = stringId(refund.charge);
         if (chargeId) {
           await reconcileUcrRefund(await stripe.charges.retrieve(chargeId));
+          await reconcileMotusSetupRefund(await stripe.charges.retrieve(chargeId));
           await reconcileReferralCharge(db, stripe, event.id, chargeId,
             [stripeCompanyPriceId.value(), stripeDriverPriceId.value()]);
           await reconcileSetupRefundV2FromCharge(stripe, chargeId);
@@ -3290,6 +3298,7 @@ export { activateFreeTracking } from "./freeTracking";
 export { getPaidOnboardingV2, savePaidOnboardingV2 } from "./paidOnboardingV2";
 export { getUcrOrder, requestUcrFiling, listUcrOrders, reviewUcrOrder,
   createUcrCheckout, updateUcrFilingStatus, completeUcrFiling, reopenRefundedUcrOrder } from "./ucrService";
+export { createMotusSetupCheckout, getMotusSetupStatus, listMotusSetupOrders, updateMotusSetupOrder } from "./motusSetup";
 export { getServicePlanV2, requestServicePlanV2, setCustomServicePlanPriceV2,
   acceptServicePlanV2, withdrawServicePlanV2, declineServicePlanQuoteV2,
   createServicePlanCheckoutV2, createServicePlanPortalV2, endServicePlanV2, endOwnerServicePlanV2,

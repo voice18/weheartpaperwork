@@ -23,7 +23,7 @@ export default function WebLandingPage() {
       <link rel="canonical" href="https://weheartpaperwork.com/" />
       <meta
         name="description"
-        content="A simple DOT compliance tracker for carriers who handle their own paperwork. Track company, driver, truck, and trailer deadlines from $3 a month."
+        content="Free DOT compliance tracking for carriers, with optional Assisted and Managed Support. Locked out of FMCSA Motus or unable to claim your USDOT number? Guided help is $49 once."
       />
     </Head>
     <JsonLd data={{
@@ -93,6 +93,12 @@ export default function WebLandingPage() {
         <AuditToolCard tool="dq" />
         <AuditToolCard tool="maintenance" />
         <AuditToolCard tool="accident" />
+      </View>
+
+      <View style={{ maxWidth: 1040, width: "100%", alignSelf: "center", padding: 24, gap: 10 }}>
+        <Text style={styles.sectionTitle}>Stuck getting into FMCSA Motus?</Text>
+        <Text style={styles.heroDescription}>If your company official cannot sign in or link an existing USDOT number, we offer one-time guided help for $49. The official Motus account is free. Full $49 money-back guarantee.</Text>
+        <Link href={"/motus-setup" as any} asChild><Pressable><Text style={{ color: "#27500A", fontSize: 18, fontWeight: "800" }}>See Motus access help ›</Text></Pressable></Link>
       </View>
 
       <View style={styles.section}>

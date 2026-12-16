@@ -71,6 +71,7 @@ const webPublicRoutes = [
   "/demo",
   "/join",
   "/ucr-filing",
+  "/motus-setup",
 ];
 
 const isPublicRoute =
