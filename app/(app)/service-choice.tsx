@@ -32,7 +32,7 @@ export default function ServiceChoice() {
     try {
       if (servicePlansV2Enabled) {
         await httpsCallable(functions, "activateFreeTracking")({});
-        router.replace(consumeUcrAfterSignup() ? "/(app)/ucr-service" as any : "/(app)/dashboard");
+        router.replace(consumeUcrAfterSignup() ? "/ucr-service" as any : "/(app)/dashboard");
       } else {
         const current = await httpsCallable<Record<string, never>, { quote: { status?: string; signupQuote?: boolean } | null }>(
           functions, "getManagedServiceQuote")({});

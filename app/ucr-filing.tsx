@@ -22,7 +22,7 @@ export default function UcrFiling() {
         <Text style={styles.body}>1. Request a review. No payment yet.</Text>
         <Text style={styles.body}>2. Approve the verified price and authorize us to file.</Text>
         <Text style={styles.body}>3. We file through UCR and give you the official confirmation.</Text>
-        <Link href={signedIn ? "/(app)/ucr-service" as any : { pathname: "/(auth)/login", params: { returnTo: "/ucr-service" } }} asChild>
+        <Link href={signedIn ? "/ucr-service" as any : { pathname: "/(auth)/login", params: { returnTo: "/ucr-service" } }} asChild>
           <Pressable style={styles.button}><Text style={styles.buttonText}>{signedIn ? "Open my UCR request" : "Sign in to request a review"}</Text></Pressable>
         </Link>
         {!signedIn && <Link href={{ pathname: "/(auth)/login", params: { mode: "create", returnTo: "/ucr-service" } }} asChild><Pressable><Text style={styles.link}>New here? Create a free account</Text></Pressable></Link>}

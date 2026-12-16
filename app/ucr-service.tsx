@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { httpsCallable } from "firebase/functions";
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { functions } from "../../lib/firebase";
-import { SUPPORT_EMAIL } from "../../lib/contact";
+import { functions } from "../lib/firebase";
+import { SUPPORT_EMAIL } from "../lib/contact";
 
 type Order = { year: number; usdot: string; companyName: string; status: string;
   entityType: string;

@@ -181,7 +181,7 @@ if (isPublicRoute) {
           return;
         }
 
-        router.replace(["/owner-managed", "/owner-service-plans", "/owner-ucr"].includes(currentPath)
+        router.replace(["/owner-managed", "/owner-service-plans", "/owner-ucr", "/ucr-service"].includes(currentPath)
           ? { pathname: "/(auth)/login", params: { returnTo: currentPath } }
           : "/(auth)/login");
         return;
@@ -322,7 +322,7 @@ const carrierRef = doc(
               const firstSignup = Platform.OS === "web" && !billing?.status &&
                 billing?.hasUsedTrial !== true && !billing?.trialEndsAt;
               const currentPath = Platform.OS === "web" ? window.location.pathname : pathname;
-              if (firstSignup && ["/company", "/service-choice", "/service-plan", "/managed-tracking", "/subscription-required"].includes(currentPath))
+              if (currentPath === "/ucr-service" || (firstSignup && ["/company", "/service-choice", "/service-plan", "/managed-tracking", "/subscription-required"].includes(currentPath)))
                 return;
               router.replace(firstSignup ? "/(app)/service-choice" : "/(app)/subscription-required");
 

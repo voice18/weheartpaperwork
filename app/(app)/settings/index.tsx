@@ -1519,7 +1519,7 @@ const trialEndLabel = (() => {
             onPress={() => router.push("/(app)/dq-file-setup" as any)} />}
           {Platform.OS === "web" && <SettingsRow label="File my UCR"
             value="Request a one-time UCR filing review; see official and service fees separately"
-            onPress={() => router.push("/(app)/ucr-service" as any)} />}
+            onPress={() => router.push("/ucr-service" as any)} />}
           {Platform.OS === "web" && managedBilling?.servicePlanVersion !== 2 && <SettingsRow label="Optional account setup"
             value="A one-time $99 service · no monthly app charge"
             showDivider={false}
