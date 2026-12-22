@@ -275,7 +275,7 @@ export const enterManagedIntakeUnits = onCall({ region: "us-central1" }, async r
   for (const { id, row } of roster.newVehicles) {
     batch.create(carrierRef.collection("vehicles").doc(id), {
       ...row, year: "", make: "", model: "", plateNumber: "", registrationState: "",
-      registrationPermanent: false, status: "active", source: "managed_intake",
+      registrationPermanent: row.registrationPermanent, status: "active", source: "managed_intake",
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
     });

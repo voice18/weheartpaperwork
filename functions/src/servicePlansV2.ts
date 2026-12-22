@@ -1057,7 +1057,7 @@ export const enterServicePlanIntakeV2 = onCall({ region: "us-central1" }, async 
   for (const { id: newId, row: vehicle } of roster.newVehicles) {
     batch.create(carrierRef.collection("vehicles").doc(newId), {
       ...vehicle, year: "", make: "", model: "", plateNumber: "", registrationState: "",
-      registrationPermanent: false, status: "active", source: "service_plan_v2_intake",
+      registrationPermanent: vehicle.registrationPermanent, status: "active", source: "service_plan_v2_intake",
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -1203,7 +1203,7 @@ export const addFreeSetupUnitV2 = onCall({ region: "us-central1" }, async reques
     });
     for (const { id: unitId, row } of roster.newVehicles) tx.create(carrierRef.collection("vehicles").doc(unitId), {
       ...row, year: "", make: "", model: "", plateNumber: "", registrationState: "",
-      registrationPermanent: false, status: "active", source: "free_setup_v2",
+      registrationPermanent: row.registrationPermanent, status: "active", source: "free_setup_v2",
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
     });

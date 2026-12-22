@@ -83,15 +83,16 @@ function SetupAnswers({ carrierId, status }: { carrierId: string; status: string
 type DriverIntake = { name: string; cdlNumber: string; cdlClass: string; cdlState: string;
   cdlExpiration: string; medicalExpiration: string };
 type VehicleIntake = { type: "truck" | "trailer"; unitNumber: string; vin: string;
+  registrationPermanent: boolean; registrationVerification: string;
   registrationExpiration: string; inspectionExpiration: string };
 function IntakeSetup({ row, onSaved }: { row: Account; onSaved: () => Promise<void> }) {
   const [drivers, setDrivers] = useState<DriverIntake[]>(() => row.intake.drivers.map(name => ({
     name, cdlNumber: "", cdlClass: "", cdlState: "", cdlExpiration: "", medicalExpiration: "" })));
   const [vehicles, setVehicles] = useState<VehicleIntake[]>(() => [
     ...row.intake.trucks.map(unitNumber => ({ type: "truck" as const, unitNumber, vin: "",
-      registrationExpiration: "", inspectionExpiration: "" })),
+      registrationPermanent: false, registrationVerification: "", registrationExpiration: "", inspectionExpiration: "" })),
     ...row.intake.trailers.map(unitNumber => ({ type: "trailer" as const, unitNumber, vin: "",
-      registrationExpiration: "", inspectionExpiration: "" })),
+      registrationPermanent: false, registrationVerification: "", registrationExpiration: "", inspectionExpiration: "" })),
   ]);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -122,17 +123,27 @@ function IntakeSetup({ row, onSaved }: { row: Account; onSaved: () => Promise<vo
         if (!source) return vehicle;
         const registration = source.registrationPermanent ? "" : source.usesCompanyIrpDate
           ? answers.companyDates?.irp || "" : source.registrationExpiration || "";
+        const permanent = vehicle.registrationPermanent || source.registrationPermanent === true;
         return { ...vehicle,
           vin: vehicle.vin || source.vin || "",
-          registrationExpiration: vehicle.registrationExpiration || isoToInput(registration),
+          registrationPermanent: permanent,
+          registrationExpiration: permanent ? "" : vehicle.registrationExpiration || isoToInput(registration),
           inspectionExpiration: vehicle.inspectionExpiration || isoToInput(source.inspectionDate || ""),
         };
       }));
-      setPrefillNotice("Matching customer answers filled blank fields only. Verify every value before saving to the dashboard.");
+      setPrefillNotice("Matching customer answers filled blank fields and the trailer registration choice. Verify every value before saving to the dashboard.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load customer answers."); }
     finally { setWorking(false); }
   };
   const save = async () => {
+    if (vehicles.some(vehicle => vehicle.registrationPermanent && vehicle.registrationVerification.trim().length < 8)) {
+      setError("For a permanent trailer plate, name the registration document or verification source.");
+      return;
+    }
+    if (vehicles.some(vehicle => vehicle.registrationPermanent && vehicle.registrationExpiration)) {
+      setError("Clear the registration date for a trailer with permanent plates.");
+      return;
+    }
     const allDates = [...drivers.flatMap(row => [row.cdlExpiration, row.medicalExpiration]),
       ...vehicles.flatMap(row => [row.registrationExpiration, row.inspectionExpiration])];
     if (allDates.some(value => optionalInputToIso(value) === null)) {
@@ -165,7 +176,7 @@ function IntakeSetup({ row, onSaved }: { row: Account; onSaved: () => Promise<vo
     {drivers.map((driver, index) => <View key={`driver-${index}`} style={styles.card}>
       <Text style={styles.heading}>Driver: {driver.name}</Text>
       {([ ["cdlNumber", "CDL number"], ["cdlClass", "CDL class (A, B, or C)"],
-        ["cdlState", "Issuing state (2 letters)"], ["cdlExpiration", "CDL expiration (MM-DD-YYYY, optional)"],
+        ["cdlState", "Issuing state (name or 2-letter code)"], ["cdlExpiration", "CDL expiration (MM-DD-YYYY, optional)"],
         ["medicalExpiration", "Medical expiration (MM-DD-YYYY, optional)"] ] as [keyof DriverIntake, string][])
         .map(([field, label]) => <View key={field} style={{ gap: 4 }}>
           <Text style={styles.body}>{label}</Text>
@@ -177,9 +188,27 @@ function IntakeSetup({ row, onSaved }: { row: Account; onSaved: () => Promise<vo
     </View>)}
     {vehicles.map((vehicle, index) => <View key={`vehicle-${index}`} style={styles.card}>
       <Text style={styles.heading}>{vehicle.type === "truck" ? "Truck" : "Trailer"}: {vehicle.unitNumber}</Text>
+      {vehicle.type === "trailer" && <View style={{ gap: 4 }}>
+        <Text style={styles.body}>Does this trailer have permanent registration? Check the registration document.</Text>
+        <View style={styles.controls}>
+          {([ [false, "No · expires"], [true, "Yes · permanent"] ] as const).map(([permanent, label]) =>
+            <Pressable key={label} style={vehicle.registrationPermanent === permanent ? styles.button : styles.secondary}
+              disabled={working} onPress={() => setVehicles(previous => previous.map((item, pos) =>
+                pos === index ? { ...item, registrationPermanent: permanent,
+                  registrationExpiration: permanent ? "" : item.registrationExpiration } : item))}>
+              <Text style={vehicle.registrationPermanent === permanent ? styles.buttonText : styles.link}>{label}</Text>
+            </Pressable>)}
+        </View>
+        {vehicle.registrationPermanent && <Text style={styles.body}>No registration countdown. Annual inspection is still tracked.</Text>}
+        {vehicle.registrationPermanent && <TextInput accessibilityLabel="Permanent registration verification source"
+          style={styles.input} placeholder="Document or source confirming permanent plates"
+          value={vehicle.registrationVerification} onChangeText={value => setVehicles(previous => previous.map((item, pos) =>
+            pos === index ? { ...item, registrationVerification: value } : item))} />}
+      </View>}
       {([ ["vin", "VIN or serial number"],
         ["registrationExpiration", "Registration expiration (MM-DD-YYYY, optional)"],
-        ["inspectionExpiration", "Inspection expiration (MM-DD-YYYY, optional)"] ] as [keyof VehicleIntake, string][])
+        ["inspectionExpiration", "Inspection expiration (MM-DD-YYYY, optional)"] ] as ["vin" | "registrationExpiration" | "inspectionExpiration", string][])
+        .filter(([field]) => field !== "registrationExpiration" || !vehicle.registrationPermanent)
         .map(([field, label]) => <View key={field} style={{ gap: 4 }}>
           <Text style={styles.body}>{label}</Text>
           <TextInput accessibilityLabel={label} style={styles.input} placeholder={label}

@@ -85,7 +85,7 @@ export default function DashboardScreen() {
   setApplicable,
 } = useComplianceStore();
 
-  const [filter, setFilter] = useState<"od"|"sn"|"up"|"info"|null>(null);
+  const [filter, setFilter] = useState<"od"|"sn"|"up"|null>(null);
   const [tab, setTab] =
   useState<"overview" | "company" | "drivers" | "fleet">("overview");
   useEffect(() => {
@@ -268,21 +268,12 @@ const form2290Reqs = vehicles.filter(vehicle => vehicle.status !== "inactive" &&
       n: `Truck ${row.vehicle.unitNumber || "—"} — ${countdown.action === "file" ? "File Form 2290" : "Confirm Form 2290 filing"}`,
       due: countdown.due, completed: false, applicable: true, attentionDays: 30 }];
   });
-const form2290NeedsInfo = vehicles.filter(vehicle => vehicle.status !== "inactive" && vehicle.type === "truck")
-  .flatMap(vehicle => form2290PeriodsToShow(vehicle, today)
-    .map(period => ({ vehicle, period, state: form2290State(vehicle, period, today) })))
-  .filter(row => (row.state.kind === "needs_review" || row.state.kind === "proof_needed")
-    && !form2290Countdown(row.state))
-  .map(row => ({ id: `vehicle:${row.vehicle.id}:2290-review:${row.period}`,
-    n: `Truck ${row.vehicle.unitNumber || "—"} — Form 2290: ${row.state.label}`,
-    due: null, completed: false, applicable: true }));
 const allTrackedReqs = [...allReqs, ...vehicleReqs, ...annualReviewReqs, ...form2290Reqs];
   const od   = allTrackedReqs.filter(r => urgency(r) === "od");
   const sn   = allTrackedReqs.filter(r => urgency(r) === "sn");
   const up   = allTrackedReqs.filter(r => urgency(r) === "up");
-  const info = form2290NeedsInfo;
-  const exc  = [...od, ...sn, ...up, ...info];
-  const active = filter === "od" ? od : filter === "sn" ? sn : filter === "up" ? up : filter === "info" ? info : exc;
+  const exc  = [...od, ...sn, ...up];
+  const active = filter === "od" ? od : filter === "sn" ? sn : filter === "up" ? up : exc;
   // Early V2 activations stored null for the unit scope. The owner queue treats
   // that as all active units; show the same scope until those accounts are migrated.
   const legacyV2Scope = managedCoverage?.status === "active" &&
@@ -422,7 +413,6 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs, ...annualReviewReqs, ...form
       overdueCount={od.length}
       soonCount={sn.length}
       upcomingCount={up.length}
-      needsInfoCount={info.length}
       filter={filter}
       setFilter={setFilter}
     />
@@ -498,16 +488,13 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs, ...annualReviewReqs, ...form
         (filter ? active : exc).map((item, index) => {
           const isDriverItem = String(item.id).startsWith("driver-");
           const isVehicleItem = String(item.id).startsWith("vehicle:");
-          const needsInfo = String(item.id).includes(":2290-review:");
           const itemUrgency = urgency(item);
 
           const daysRemaining =
         item.due ? daysFrom(item.due) : null;
 
                 const statusText =
-        needsInfo
-          ? "Needs info"
-          : itemUrgency === "od"
+        itemUrgency === "od"
           ? "Overdue"
           : daysRemaining === 0
             ? "Due today"
@@ -516,18 +503,14 @@ const allTrackedReqs = [...allReqs, ...vehicleReqs, ...annualReviewReqs, ...form
               : "Upcoming";
 
           const statusColor =
-            needsInfo
-              ? "#6B4A16"
-              : itemUrgency === "od"
+            itemUrgency === "od"
               ? "#A32D2D"
               : itemUrgency === "sn"
                 ? "#854F0B"
                 : "#185FA5";
 
           const statusBackground =
-            needsInfo
-              ? "#F5EEE2"
-              : itemUrgency === "od"
+            itemUrgency === "od"
               ? "#FCEBEB"
               : itemUrgency === "sn"
                 ? "#FAEEDA"

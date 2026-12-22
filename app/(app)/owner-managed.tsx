@@ -102,7 +102,7 @@ type Detail = Omit<Summary, "itemCount" | "pendingCustomCount"> & {
   setupOnly?: boolean;
   stagingDemo?: boolean;
   coverage: Summary["coverage"] & { consentReference?: string; serviceLevel?: "assisted" | "managed"; servicePlanVersion?: number };
-  items: Item[]; pendingCustom: { id: string; name: string; reason: string; kind?: "unit" | "removal";
+  items: Item[]; pendingCustom: { id: string; name: string; reason: string; canAccept?: boolean; kind?: "unit" | "removal";
     collectionId?: "drivers" | "vehicles"; unitType?: "driver" | "truck" | "trailer" }[];
   trailerRegistrations?: { id: string; unitNumber: string; registrationPermanent: boolean;
     registrationExpiration: string | null; sourceVersion: string | null }[];
@@ -734,7 +734,8 @@ export default function OwnerManaged() {
       return;
     }
     const dateFields = setupUnitType === "driver"
-      ? ["cdlExpiration", "medicalExpiration"] : ["registrationExpiration", "inspectionExpiration"];
+      ? ["cdlExpiration", "medicalExpiration"] : setupUnitType === "trailer" && setupUnit.registrationPermanent === "yes"
+        ? ["inspectionExpiration"] : ["registrationExpiration", "inspectionExpiration"];
     if (dateFields.some(field => optionalInputToIso(setupUnit[field] || "") === null)) {
       setSetupUnitMessage("Enter a real date in MM-DD-YYYY format, or leave an unknown date blank.");
       return;
@@ -745,7 +746,11 @@ export default function OwnerManaged() {
           cdlClass: setupUnit.cdlClass || "", cdlState: setupUnit.cdlState || "",
           cdlExpiration: dateValue("cdlExpiration"), medicalExpiration: dateValue("medicalExpiration") }], vehicles: [] }
       : { drivers: [], vehicles: [{ type: setupUnitType, unitNumber: setupUnit.unitNumber || "",
-          vin: setupUnit.vin || "", registrationExpiration: dateValue("registrationExpiration"),
+          vin: setupUnit.vin || "", registrationPermanent: setupUnitType === "trailer" && setupUnit.registrationPermanent === "yes",
+          registrationVerification: setupUnitType === "trailer" && setupUnit.registrationPermanent === "yes"
+            ? setupUnitNote.trim() : "",
+          registrationExpiration: setupUnitType === "trailer" && setupUnit.registrationPermanent === "yes"
+            ? "" : dateValue("registrationExpiration"),
           inspectionExpiration: dateValue("inspectionExpiration") }] };
     setBusyItem("setup-unit"); setSetupUnitMessage("Saving verified unit…");
     try {
@@ -806,6 +811,7 @@ export default function OwnerManaged() {
     const note = (itemNotes[key] || "").trim();
     if (note.length < 8) { setItemFeedback(previous => ({ ...previous,
       [key]: "Note the trailer registration you checked (at least 8 characters)." })); return; }
+    setItemFeedback(previous => ({ ...previous, [key]: "Saving trailer registration type…" }));
     setBusyItem(key);
     try {
       await call("setOwnerTrailerRegistrationPermanent", {
@@ -814,9 +820,11 @@ export default function OwnerManaged() {
       });
       setItemNotes(previous => ({ ...previous, [key]: "" }));
       await open(detail.carrierId, detail.setupOnly === true);
-      setItemFeedback(previous => ({ ...previous, [key]: permanent
+      const result = permanent
         ? "Permanent registration saved. Its registration countdown stopped; inspection stays tracked."
-        : "Renewing registration saved. Verify and enter its expiration date next." }));
+        : "Renewing registration saved. Verify and enter its expiration date next.";
+      setItemFeedback(previous => ({ ...previous, [key]: result }));
+      setMessage(result);
     } catch (error) { setItemFeedback(previous => ({ ...previous, [key]: errorText(error) })); }
     finally { setBusyItem(null); }
   };
@@ -1104,11 +1112,11 @@ export default function OwnerManaged() {
       </> : <Text style={styles.help}>Showing all active {detail.coverage.serviceLevel === "assisted" ? "Assisted Tracking" : "Managed Support"} requirements for {detail.companyName}. The work-list choice above only selects which companies to open. Choose Next company or close this company to return to that list.</Text>}
       {detail.coverage.servicePlanVersion === 2 && <Text style={styles.help}>Tiered plan: active driver count sets the monthly price. Trucks and trailers are included without per-unit charges. Review newly added units before taking responsibility for their deadlines.</Text>}
       <ContactDetails contact={detail.contact} />
-      {!!detail.trailerRegistrations?.length && detail.coverage.areas.fleet &&
+      {!!detail.trailerRegistrations?.some(trailer => trailer.registrationPermanent) && detail.coverage.areas.fleet &&
         <View style={styles.item}>
-          <Text style={styles.accountTitle}>Trailer registration type</Text>
-          <Text style={styles.help}>Use the trailer's registration record. Permanent registration stops its registration countdown and reminders; annual inspection remains tracked. Changing back to a renewing registration requires a verified expiration date.</Text>
-          {detail.trailerRegistrations.map(trailer => {
+          <Text style={styles.accountTitle}>Permanent trailer registrations</Text>
+          <Text style={styles.help}>These trailers have no registration countdown. If a plate changes to a renewing registration, switch it back here and verify its expiration date.</Text>
+          {detail.trailerRegistrations.filter(trailer => trailer.registrationPermanent).map(trailer => {
             const key = `fleet:${trailer.id}:registration`;
             return <View key={trailer.id} style={styles.item}>
               <Text style={styles.small}>Trailer {trailer.unitNumber} · {trailer.registrationPermanent
@@ -1117,9 +1125,9 @@ export default function OwnerManaged() {
                   <TextInput style={styles.input} value={itemNotes[key] || ""}
                     onChangeText={value => setItemNotes(previous => ({ ...previous, [key]: value }))}
                     placeholder="Registration document or verification source" multiline />
-                  <Button label={trailer.registrationPermanent ? "Track trailer renewal" : "Mark trailer registration permanent"}
+                  <Button label="Track trailer renewal"
                     subtle disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
-                    onPress={() => void setTrailerPermanent(trailer, !trailer.registrationPermanent)} />
+                    onPress={() => void setTrailerPermanent(trailer, false)} />
                   {!!itemFeedback[key] && <Text style={styles.help} accessibilityRole="alert">{itemFeedback[key]}</Text>}
               </>
             </View>;
@@ -1131,6 +1139,17 @@ export default function OwnerManaged() {
         <View style={styles.row}>{(["driver", "truck", "trailer"] as const).map(kind =>
           <Button key={kind} label={kind === setupUnitType ? `✓ ${kind}` : kind}
             subtle onPress={() => { setSetupUnitType(kind); setSetupUnit({}); setSetupUnitMessage(""); }} />)}</View>
+        {setupUnitType === "trailer" && <>
+          <Text style={styles.label}>Does this trailer have permanent registration?</Text>
+          <View style={styles.row}>
+            <Button label={setupUnit.registrationPermanent === "yes" ? "✓ Permanent plate" : "Permanent plate"}
+              subtle onPress={() => setSetupUnit(previous => ({ ...previous,
+                registrationPermanent: "yes", registrationExpiration: "" }))} />
+            <Button label={setupUnit.registrationPermanent !== "yes" ? "✓ Expires" : "Expires"}
+              subtle onPress={() => setSetupUnit(previous => ({ ...previous, registrationPermanent: "no" }))} />
+          </View>
+          {setupUnit.registrationPermanent === "yes" && <Text style={styles.help}>No registration countdown. Annual inspection remains tracked.</Text>}
+        </>}
         {(setupUnitType === "driver" ? [
           ["name", "Driver name"], ["cdlNumber", "CDL number"], ["cdlClass", "CDL class (A, B, or C)"],
           ["cdlState", "Issuing state (2 letters)"], ["cdlExpiration", "CDL expiration (MM-DD-YYYY, optional)"],
@@ -1139,7 +1158,9 @@ export default function OwnerManaged() {
           ["unitNumber", "Unit number"], ["vin", "VIN or serial number"],
           ["registrationExpiration", "Registration expiration (MM-DD-YYYY, optional)"],
           ["inspectionExpiration", "Inspection expiration (MM-DD-YYYY, optional)"],
-        ]).map(([field, label]) => <View key={field}>
+        ]).filter(([field]) => field !== "registrationExpiration" ||
+          setupUnitType !== "trailer" || setupUnit.registrationPermanent !== "yes")
+          .map(([field, label]) => <View key={field}>
           <Text style={styles.label}>{label}</Text>
           <TextInput style={styles.input} value={setupUnit[field] || ""}
             placeholder={field.toLowerCase().includes("expiration") ? "MM-DD-YYYY" : label}
@@ -1205,10 +1226,11 @@ export default function OwnerManaged() {
             <Button label="Reduce billing and remove managed unit" subtle
               onPress={() => void removeUnit(row)} disabled={!!busyItem || !detail.managedStripeSubscriptionId} />
           </>}
-          {!row.kind && <TextInput style={styles.input} value={itemNotes["custom:" + row.id] || ""}
+          {!row.kind && row.canAccept && <TextInput style={styles.input} value={itemNotes["custom:" + row.id] || ""}
             onChangeText={value => setItemNotes(previous => ({ ...previous, ["custom:" + row.id]: value }))}
             placeholder="Where did you verify the filing due date?" multiline />}
-          {!row.kind && !row.reason.startsWith("Recurring") && <Button label="Accept verified due date" subtle
+          {!row.kind && !row.canAccept && <Text style={styles.help}>Ask the customer for a fixed filing due date using the contact details above. After they update this item in Company, refresh and review it again. Recurring calendar reminders remain on their dashboard but are not accepted into managed filing work.</Text>}
+          {!row.kind && row.canAccept && <Button label="Accept verified due date" subtle
             onPress={() => void acceptCustom(row.id)} disabled={!!busyItem} />}
         </View>)}
       </>}
@@ -1270,7 +1292,8 @@ export default function OwnerManaged() {
             {item.key === "company:boc3" && <Text style={styles.help}>BOC-3 has no annual renewal. Confirm the filing from the customer's record, then mark it complete here. This updates their Company view.</Text>}
             {item.key.endsWith(":dq") && <Text style={styles.help}>Verify each document or qualification before updating its check. These are the same eight checks shown in the customer's Driver view. Choose the exact SPE or LCV status; each change saves once with your verification note. Do not mark an item on file until the carrier confirms it. One-time setup records existing file status; preparing missing DQ documents is a separate service.</Text>}
             {(detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) && <>
-              <Text style={styles.label}>{dateInputLabel(item)}</Text>
+              <Text style={styles.label}>{detail.trailerRegistrations?.some(trailer => item.key === `fleet:${trailer.id}:registration`)
+                ? "Registration expiration date (only if the plate expires)" : dateInputLabel(item)}</Text>
               <TextInput style={styles.input} value={itemDates[item.key] || ""}
                 onChangeText={value => { setItemDates(previous => ({ ...previous, [item.key]: formatDateInput(value) }));
                   setItemFeedback(previous => ({ ...previous, [item.key]: "" })); }}
@@ -1290,6 +1313,13 @@ export default function OwnerManaged() {
               onChangeText={value => { setItemNotes(previous => ({ ...previous, [item.key]: value }));
                 setItemFeedback(previous => ({ ...previous, [item.key]: "" })); }}
               placeholder={item.key.endsWith(":dq") || OWNER_COMPLETION_IDS.includes(item.key.slice(8)) ? "Document or source confirming this update" : editableDate(item) ? "Source of verified date, such as the carrier's document" : "Note what you sent or what needs follow-up"} multiline />
+            {detail.trailerRegistrations?.filter(trailer => item.key === `fleet:${trailer.id}:registration`)
+              .map(trailer => <View key={trailer.id}>
+                <Text style={styles.help}>For a permanent plate, use this action after entering your source note above. Do not enter an expiration date. Annual inspection remains tracked.</Text>
+                <Button label="Permanent plate — save without a date" subtle
+                  disabled={!!busyItem || (detail.coverage.status !== "active" && !detail.setupOnly)}
+                  onPress={() => void setTrailerPermanent(trailer, true)} />
+              </View>)}
             {item.form2290Truck && <Form2290Editor truck={item.form2290Truck} period={item.form2290Period}
               disabled={!!busyItem}
               onSave={async (review, period) => {
@@ -1340,7 +1370,8 @@ export default function OwnerManaged() {
             })}
             <View style={styles.row}>
               {(detail.coverage.status === "active" || detail.setupOnly) && item.status !== "completed" && item.status !== "not_applicable" && editableDate(item) &&
-                <Button label="Save verified date" disabled={!!busyItem}
+                <Button label={detail.trailerRegistrations?.some(trailer => item.key === `fleet:${trailer.id}:registration`)
+                  ? "Expiring plate — save expiration date" : "Save verified date"} disabled={!!busyItem}
                   onPress={() => void saveDeadline(item)} />}
               {guideUrl(item.key) && <Button label="Open public guide" subtle
                 onPress={() => { const url = guideUrl(item.key); if (url) void Linking.openURL(url); }} />}

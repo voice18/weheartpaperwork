@@ -55,8 +55,11 @@ async function freeSetupAwaitingWork(carrierId: string): Promise<boolean> {
 async function assertOwnerArea(tx: FirebaseFirestore.Transaction, carrierId: string,
   coverage: Data, area: Area, setupOnly: boolean): Promise<void> {
   if (!setupOnly) {
+    // Assisted customers normally maintain their records, but the owner may save
+    // a verified setup date or correction in any active covered area. The
+    // individual write actions still require a source note and current version.
     if (coverage.status !== "active" || object(coverage.areas)[area] !== true)
-      throw new HttpsError("failed-precondition", "This area is not actively managed.");
+      throw new HttpsError("failed-precondition", "This service plan does not currently cover this area.");
     return;
   }
   const db = admin.firestore();
@@ -113,7 +116,7 @@ async function account(carrierId: string, coverage: Data) {
   const areas = object(coverage.areas);
   const current = today();
   const items: Item[] = [];
-  const pendingCustom: { id: string; name: string; reason: string; kind?: "unit" | "removal";
+  const pendingCustom: { id: string; name: string; reason: string; canAccept?: boolean; kind?: "unit" | "removal";
     collectionId?: "drivers" | "vehicles"; unitType?: "driver" | "truck" | "trailer" }[] = [];
   const managedUnits = object(coverage.managedUnitIds);
   const driverIds = Array.isArray(managedUnits.driverIds) ? new Set(managedUnits.driverIds) : null;
@@ -269,7 +272,7 @@ async function account(carrierId: string, coverage: Data) {
     }
     const unverifiedRecurrence = value.scheduleType === "rolling";
     if (!accepted.includes(row.id) || unverifiedRecurrence || acceptedDueDates[row.id] !== value.dueDate) {
-      pendingCustom.push({ id: row.id, name, reason: unverifiedRecurrence
+      pendingCustom.push({ id: row.id, name, canAccept: !unverifiedRecurrence && !!date(value.dueDate), reason: unverifiedRecurrence
         ? "Recurring custom schedule needs review; use a fixed verified filing due date"
         : accepted.includes(row.id) ? "Due date changed after acceptance; verify again"
         : "Confirm applicability and actual due date before accepting" });
@@ -619,7 +622,10 @@ export const setOwnerTrailerRegistrationPermanent = onCall({ region: "us-central
     const previous = vehicle.data()?.registrationPermanent === true;
     if (previous === permanent) return { saved: false };
     const now = admin.firestore.FieldValue.serverTimestamp();
-    tx.update(vehicleRef, { registrationPermanent: permanent, lastUpdated: now });
+    // A date saved before the plate became permanent must not reappear as a
+    // current deadline if the trailer later receives an expiring plate.
+    tx.update(vehicleRef, { registrationPermanent: permanent,
+      ...(!permanent ? { registrationExpiration: "" } : {}), lastUpdated: now });
     tx.create(eventRef, { carrierId, actor, type: "trailer_registration_type_updated",
       itemKey: `fleet:${vehicleId}:registration`, itemLabel: `Trailer ${vehicle.data()?.unitNumber || ""} · Registration`,
       note, previous, value: permanent, createdAt: now });

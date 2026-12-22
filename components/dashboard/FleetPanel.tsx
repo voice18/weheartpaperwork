@@ -124,12 +124,21 @@ export default function FleetPanel({ managedUnitIds = [] }: { managedUnitIds?: s
   ) => {
     const user = auth.currentUser;
     if (!user) return;
-
-    await setDoc(
-      doc(db, "carriers", user.uid, "vehicles", vehicleId),
-      { ...updates, lastUpdated: serverTimestamp() },
-      { merge: true }
-    );
+    const ref = doc(db, "carriers", user.uid, "vehicles", vehicleId);
+    if (typeof updates.registrationPermanent === "boolean") {
+      await runTransaction(db, async transaction => {
+        const live = await transaction.get(ref);
+        if (!live.exists()) throw new Error("This trailer no longer exists.");
+        if (live.data().type !== "trailer") throw new Error("Only a trailer can have permanent registration.");
+        const wasPermanent = live.data().registrationPermanent === true;
+        if (wasPermanent === updates.registrationPermanent) return;
+        transaction.set(ref, { ...updates,
+          ...(wasPermanent && !updates.registrationPermanent ? { registrationExpiration: "" } : {}),
+          lastUpdated: serverTimestamp() }, { merge: true });
+      });
+      return;
+    }
+    await setDoc(ref, { ...updates, lastUpdated: serverTimestamp() }, { merge: true });
   };
 
   const updateVehicleDate = async (vehicle: FleetVehicle,
@@ -531,7 +540,9 @@ function VehicleCard(props: {
                 </TouchableOpacity>
               </View>
               <Text style={styles.permanentHelp}>
-                Permanent registration has no expiration while ownership remains unchanged. Registration reminders stop, but inspection reminders continue.
+                {vehicle.registrationPermanent === true
+                  ? "Permanent registration has no expiration while ownership remains unchanged. Registration reminders stop; inspection reminders continue."
+                  : "If this trailer changed from permanent to an expiring plate, enter the new registration expiration below. Inspection reminders continue."}
               </Text>
             </View>
           ) : null}
